@@ -159,7 +159,9 @@ SUMMARY_SCREEN_CSCS = (
     "Scheduler:1",
     "ScriptQueue:1",
 )
-# Cause keywords in narrative-log text -> attribution group (for a FAULT set by hand with no CSC in FAULT).
+# Cause keywords in narrative-log text -> attribution group (for a FAULT set by hand with no CSC in FAULT). CSC and
+# component names only: words that several subsystems share (azimuth, elevation, mirror, actuator, electric,
+# interlock) are not causes (ROSP-58 finding 2: "sun elevation" in a camera note gave the mount on 20261128).
 NARRATIVE_CAUSES = (
     (
         "Camera",
@@ -167,21 +169,24 @@ NARRATIVE_CAUSES = (
     ),
     (
         "Telescope mount and structure",
-        r"\btma\b|\bmount\b|mtmount|\boss\b|rotator|azimuth|elevation|encoder|mtptg",
+        r"\btma\b|\bmount\b|mtmount|\boss\b|rotator|encoder|mtptg",
     ),
     (
         "Optics and active optics",
-        r"m1m3|\bm2\b|hexapod|\baos\b|mirror|actuator|hardpoint",
+        r"m1m3|\bm2\b|hexapod|\baos\b|hardpoint",
     ),
     ("Dome and enclosure", r"\bdome\b|louver|aperture shutter"),
     (
         "Facility utilities",
-        r"dynalene|glycol|chiller|hvac|electric|power (cut|outage|failure)|generator|compressor",
+        r"dynalene|glycol|chiller|hvac|power (cut|outage|failure)|generator|compressor",
     ),
-    ("Safety systems", r"\bgis\b|interlock|e-?stop"),
+    ("Safety systems", r"\bgis\b|e-?stop"),
     ("Observatory control software", r"scheduler|script ?queue|watcher"),
     ("IT, networks and data services", r"network|internet|\bdns\b|\bvpn\b"),
 )
+# An entry that reports a script's warning (a script name and the word "warning") is not a cause (ROSP-58 finding 2:
+# the add_block.py ClosedLoopDisabled warning).
+NARRATIVE_SCRIPT_WARNING = r"\S+\.py\b.*\bwarnings?\b|\bwarnings?\b.*\S+\.py\b"
 NARRATIVE_IGNORE = r"auxtel|latiss|\bat(dome|dometrajectory|mcs|ptg|camera|aos|hexapod|pneumatics|spectrograph|headerservice|oods|whitelight)\b"
 
 # Only the machine-generated clause, and only its current ("are in") form: "were in" is sticky and repeats long
@@ -1044,8 +1049,9 @@ def fetch_narrative(narrative_client, t_start, t_end):
 
 
 def narrative_cause(narrative, t0, t1):
-    """The attribution group named by cause keywords in the most narrative-log entries overlapping [t0, t1]
-    (Watcher alarm posts, script names, paths and sensor names are ignored; ties go to the earlier group).
+    """The attribution group named by cause keywords (CSC and component names) in the most narrative-log entries
+    overlapping [t0, t1] (Watcher alarm posts, reports of a script's warning, script names, paths and sensor names
+    are ignored; ties go to the earlier group).
     """
     if narrative is None or len(narrative) == 0:
         return None, ""
@@ -1057,6 +1063,10 @@ def narrative_cause(narrative, t0, t1):
         if low.startswith(
             "alarm:"
         ):  # Watcher alarm posts name sensor locations, not causes
+            continue
+        if re.search(
+            NARRATIVE_SCRIPT_WARNING, low, re.S
+        ):  # a script's warning is not a cause
             continue
         # Script names (take_image_lsstcam.py), file and module paths, SAL indices and ESS sensor names are not causes.
         low = re.sub(
