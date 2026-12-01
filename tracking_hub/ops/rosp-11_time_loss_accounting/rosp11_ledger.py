@@ -1363,15 +1363,19 @@ def load_allskycam_deep(allsky_out, first_day_obs, last_day_obs):
     dome_open_close_retrospective (5e8d76b). Unlike the retrospective, frames that fail `geometry_ok` are kept: they
     are the overcast frames (no stars, so no astrometric solution; ext_deep sits at its 3-mag cap and the standard
     index near 1), and dropping them would turn overcast time into "no cloud". Returns (frames, note, last night).
+    The note names the snapshot read: the number of files and the newest file time (the last finalize; the daily job
+    rewrites the products, and the deep index of the current configuration drifts with every finalize).
     """
     if not os.path.isdir(os.path.join(allsky_out, "deep_cloud")):
         return None, f"not available ({allsky_out}/deep_cloud not readable)", None
-    frames, last = [], None
+    frames, last, n_files, newest = [], None, 0, -np.inf
     for d in day_obs_range(first_day_obs, last_day_obs):
         p_std = os.path.join(allsky_out, "cloud", f"{d}.parquet")
         p_deep = os.path.join(allsky_out, "deep_cloud", f"{d}.parquet")
         if not (os.path.exists(p_std) and os.path.exists(p_deep)):
             continue
+        n_files += 2
+        newest = max(newest, os.path.getmtime(p_std), os.path.getmtime(p_deep))
         s = pd.read_parquet(p_std, columns=["seq", "mjd", "geometry_ok", "cloud_idx"])
         dd = pd.read_parquet(p_deep, columns=["seq", "cloud_idx_deep", "ext_deep"])
         m = s.merge(dd, on="seq").dropna(subset=["ext_deep"])
@@ -1385,9 +1389,11 @@ def load_allskycam_deep(allsky_out, first_day_obs, last_day_obs):
     cam["geometry_ok"] = cam.geometry_ok.astype(bool)
     cam["t"] = Time(cam.mjd.values, format="mjd", scale="utc").tai.mjd
     cam = cam.sort_values("t").reset_index(drop=True)
+    written = pd.Timestamp(newest, unit="s", tz="UTC").strftime("%Y-%m-%d %H:%M:%S")
     note = (
         f"deep index {allsky_out}/deep_cloud: {cam.day_obs.nunique()} nights in range, last {last}; "
-        f"{int((~cam.geometry_ok).sum())} of {len(cam)} frames without an astrometric solution kept (overcast)"
+        f"{int((~cam.geometry_ok).sum())} of {len(cam)} frames without an astrometric solution kept (overcast); "
+        f"snapshot read: {n_files} files (cloud/ + deep_cloud/), newest written {written} UTC"
     )
     return (
         cam[["day_obs", "t", "ext_deep", "cloud_idx_deep", "cloud_idx", "geometry_ok"]],
