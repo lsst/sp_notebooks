@@ -16,26 +16,56 @@ survey, calibration blocks, idle time, which subsystem a fault belongs to — co
 thing the ledger asks of the state system is a planned/unplanned split of `DOWNTIME` (ROSP-48); until that exists, the
 `planned_downtime` column here carries it.
 
-This file is the one place where the ledger deliberately departs from a recorded state: nights where the EFD record is
-missing (`UNKNOWN` from mid-July 2026) or known to be wrong. Each row names its evidence (`source`) so the departure is
+This file is the one place where the ledger deliberately departs from a recorded state: periods where the EFD record is
+missing (`UNKNOWN` from mid-July 2026) or known to be wrong, and fault time whose subsystem the recorded state cannot
+give (see `kind` below). Each row names its evidence (`source`) so the departure is
 auditable, and the file version is recorded with every report that uses it. A corrective path for the EFD record itself
 is being discussed in OBS-2062; if that lands, rows here become redundant rather than contradictory. Reviewers of the
 state semantics (ROSP-24) only need to check this boundary: does any row here contradict a state that was recorded
 correctly?
 
-One row per override night:
+One row per override window. A night may have several rows, and a window may lie anywhere inside a night (or, for an
+`episode` row, span several nights):
 
 | Column | Meaning |
 |---|---|
-| `day_obs` | UT date (YYYYMMDD) being overridden |
-| `start_utc`, `end_utc` | Override window: 12:00 UT on `day_obs` to 12:00 UT on the following date. This covers the whole -12 to -12 deg night. |
-| `states` | EFD observatory states in force for the whole window, `\|`-separated (e.g. `DOWNTIME\|WEATHER`) |
-| `planned_downtime` | `TRUE` if a `DOWNTIME` in this row is planned (scheduled) downtime; `FALSE` is unplanned |
-| `category` | ROSP-24 category attributed to the night: `B1`, `C1`, `C4`, `C5` or `D4` (see below) |
-| `source` | Where the override came from |
+| `day_obs` | UT date (YYYYMMDD) of the observing night; the dayObs of `start_utc` |
+| `start_utc`, `end_utc` | Window, any UTC time to the whole second (ISO, no zone). A whole-night row is 12:00 UT on `day_obs` to 12:00 UT on the following date, which covers the whole -12 to -12 deg night. |
+| `kind` | What the row does (see below): `state`, `group` or `episode` |
+| `states` | `state` rows: EFD observatory states in force for the whole window, `\|`-separated (e.g. `DOWNTIME\|WEATHER`). Empty on `group` and `episode` rows. |
+| `planned_downtime` | `state` rows: `TRUE` if a `DOWNTIME` in this row is planned (scheduled) downtime; `FALSE` is unplanned. Empty on `group` and `episode` rows. |
+| `category` | `state` rows: ROSP-24 category attributed to the window: `B1`, `B2a`, `C1`, `C2`, `C4`, `C5`, `D1`, `D2` or `D4` (see below). Empty on `group` and `episode` rows. |
+| `group` | ROSP-24 v1.0 fault group, from a fixed list (below). Empty on weather (`C`) and planned (`B`) rows. |
+| `source` | Where the override came from: the evidence for the row |
 | `notes` | Free text |
 
-Where an override exists it replaces the EFD state for the whole window. Nights without a row are not overridden.
+### `kind`
+
+- **`state`**: replaces the recorded state inside the window. Every row of the file before ROSP-58 is a `state` row.
+  `state` windows may not overlap each other. Outside the window the recorded state stands.
+- **`group`**: sets the fault group for the fault episodes the window overlaps (by more than 1 s, see below) and for
+  any other D1/D2 time inside the window, such as a start-up overrun that is not part of a fault episode. It leaves
+  the recorded state alone.
+- **`episode`**: sets the group for a whole fault episode; the window runs from the start to the end of the episode
+  and may span nights.
+
+`group` and `episode` rows never replace the recorded state, so a reader that has no subsystem attribution
+(ROSP-9) ignores them. Readers that attribute faults (ROSP-11, ROSP-12) apply a `group` or `episode` row to an episode
+only where the window overlaps it by more than 1 s (row times are whole seconds), and a D1/D2 `state` row or an
+attribution-only row does not end, split or remove a fault episode.
+
+### `group` vocabulary
+
+Spelled as in `rosp11_ledger.py`: Telescope mount and structure; Optics and active optics; Camera; Dome and enclosure;
+Facility utilities; Safety systems; Observatory control software; IT, networks and data services; Operations decision;
+Site and external. Weather rows (`C1` to `C5`) carry no group, even where measured weather inside a `C5` row finds
+time the ledger charges as `D4`: the ledger gives that time `Site and external` (ROSP-58 decision 4).
+
+### Measured weather
+
+A `state` row replaces the *recorded state*, not the weather record. Readers that use measured weather (ROSP-11: tower
+and allskycam) still count measured weather inside an override window as C; the 20261028 `D4` pieces rely on this
+(see Current contents). A reader with no measured-weather rule (ROSP-9) counts the whole window as the row says.
 
 ## ROSP-24 categories
 
@@ -46,8 +76,9 @@ ROSP-24 attribution that ROSP-9, 11 and 12 report by. ROSP-24 precedence is B1 -
 | Row | Category |
 |---|---|
 | `DOWNTIME` or `DOWNTIME\|WEATHER`, `planned_downtime = TRUE` | **B1** planned downtime |
-| Any other row containing `WEATHER` | **C**: C1, C4 or C5 (below) |
-| `DOWNTIME`, `planned_downtime = FALSE` | **D4** unplanned downtime |
+| Any other row containing `WEATHER` | **C**: C1, C2, C4 or C5 (below) |
+| `DOWNTIME`, `planned_downtime = FALSE` | **D4** unplanned downtime (declared, no attempt to go on sky) |
+| `FAULT` | **D1** or **D2** fault (short or long, ROSP-49), with its `group`; **B2a** where the fault was deliberate |
 
 Because B1 comes first, weather during planned maintenance does not count against allocations. It is kept as
 `DOWNTIME|WEATHER` with `planned_downtime = TRUE` so the weather stays in the shadow record for year-over-year statistics.
@@ -57,13 +88,16 @@ Do not read `DOWNTIME|WEATHER` with `planned_downtime = FALSE` as downtime: the 
 The `WEATHER` categories are different evidence behind the same state:
 
 - **C1**: catastrophe/weather downtime, from the ROSP-42 table.
+- **C2**: thick cloud where the regime does not close for cloud.
 - **C4**: CFOps summit-access road closure.
 - **C5**: weather loss at the neighbouring observatories. Rubin is marked lost when all three observatories (Gemini,
   SOAR, Blanco) lost the night, or when Gemini and SOAR were both closed with Blanco open. **Missing data:** when Gemini
   has no data, SOAR decides, i.e. a night where SOAR reports >50% weather loss is C5 whether or not Blanco was open
   (20260908, 20260909, 20260911).
 
-## Current contents (103 nights, 20260715 to 20261025)
+## Current contents (123 rows, 20260630 to 20261201)
+
+### Before ROSP-58: 103 whole-night `state` rows, 20260715 to 20261025
 
 | dayObs | States | Source |
 |---|---|---|
@@ -72,4 +106,29 @@ The `WEATHER` categories are different evidence behind the same state:
 | 20260914 to 20261004 | `DOWNTIME`, `planned_downtime = TRUE` (B1). `DOWNTIME\|WEATHER` on 20260918 to 20260921 and 20261004, from the ROSP-53 summit-access closures (AC10, AC11, AC12) | Erik Dennihy (planned downtime, 14 Sep to 5 Oct noon UTC to noon UTC, as in ROSP-42) |
 | 20261005 to 20261025 | `WEATHER` or `DOWNTIME` | `ROSP-53_Aggregated_Weather_Loss.csv`, same column |
 
-From 26 October 2026 on the state was recorded correctly on the summit and no override is needed.
+### Added by ROSP-58 (2026-12-01)
+
+The candidate rows are Brian Stalder's, from the ROSP-11 run at 901b456 (allskycam deep index through 20261129); the
+`source` and `notes` columns name the evidence of each row.
+
+- **Group on the off-sky `D4` rows** (11 rows: 20260904 to 07, 20260912 to 13, 20261009, 20261015 to 17, 20261024):
+  `Site and external`, storm recovery. Decided with Erik Dennihy on 2026-12-01; Sandrine Thomas's agreement asked.
+  The `C5` rows (20261010 and the other October rows) stay as weather rows with no group.
+- **State corrections after the return to sky** (`state` rows): 20261028 (4 `D4` pieces, Operations decision, between
+  23:57:35 and 08:09:00 UTC; the recorded `WEATHER` is wrong for them, and measured weather keeps 5.50 h as C),
+  20261108 (`D4`, Facility utilities), 20260630 (`B2a`, deliberate mirror fault), 20261121, 1124 and 1125 (camera
+  fault recorded under `WEATHER` with the sky clear and the tower within limits: `D2`, Camera), 20261126 (two `D1`
+  windows, Dome and enclosure), 20261127 (`D1`, Dome and enclosure), 20261129 (`D1`, Telescope mount and structure) and 20261201 (camera
+  cryo / HCU shutdown recorded under `WEATHER` with the sky clear: `D1`, Camera).
+- **Group corrections** (`group` rows): 20261101 and 20261102 (rotator, Telescope mount and structure), 20260707
+  (Camera), 20261127 (start-up overrun, Optics and active optics) and 20261128 (Operations decision; a no-op once
+  ROSP-11 attributes it automatically).
+- **Episode correction** (`episode` row): the Camera FES fault and PCS chiller failure, 2026-11-15T07:27:05 to
+  2026-11-27T03:11:48 UTC, group Camera.
+
+The ROSP-58 rows are from the first nightly corrections after the return to sky. From 26 October 2026 on the state is
+recorded correctly on the summit except where a row here says otherwise; a departure from a recorded state needs a
+row with its evidence. The record itself is corrected through OBS-2062.
+
+Any change to this file is a method change for ROSP-9 and ROSP-11 and a series break: record it in the Method change
+history and the Decision Log.
