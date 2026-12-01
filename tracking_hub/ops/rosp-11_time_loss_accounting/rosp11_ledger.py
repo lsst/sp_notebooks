@@ -2378,7 +2378,9 @@ def _apply_startup(seg, windows, first_science, rules):
     """Start-up from -12 deg evening twilight.
 
     The start-up alignment is the night's first T539 run if it begins before the first survey science visit with
-    no weather (C) or fault (D1 / D2) time between -12 deg and its start; every other T539 run is a recovery
+    no weather (C), fault (D1 / D2) or planned maintenance (B1) time between -12 deg and its start (a partial-night B1
+    before it makes it a recovery: E after planned maintenance, Copilot review 2026-11-20); every other T539 run is a
+    recovery
     alignment (_apply_alignment_recovery). A fault already in force at -12 deg (FAULT-state or override D1 / D2 time
     from the night's first segment on) does not interrupt the night but delays its start-up: the first T539 after it
     is still the start-up, and a start-up overrun with no declared delay takes that fault's group (ROSP-58 finding 3;
@@ -2421,7 +2423,7 @@ def _apply_startup(seg, windows, first_science, rules):
             ):
                 lead += 1
             interrupted = any(
-                c[0] == "C" or c in ("D1", "D2") for c in cat[before[lead:]]
+                c[0] == "C" or c in ("D1", "D2", "B1") for c in cat[before[lead:]]
             )
             if (not has_first or r_start < t_first) and not interrupted:
                 startup_run = first_run
@@ -2482,8 +2484,8 @@ def _apply_alignment_recovery(seg, rules):
     Looking back from the run's start over the same night, past idle (E / F) time and other alignment time, the
     first other segment decides: a fault (D1 / D2) -> the same category and group; unplanned downtime (D4) -> D4,
     same group; weather (C) -> `t539_after_weather` (C3 by default, D1 the alternative); engineering -> the B2a or
-    B2b of the block it follows (round 4); survey (A, D3) or nothing -> E (no interruption). Only E / F alignment
-    time is re-categorised.
+    B2b of the block it follows (round 4); planned maintenance (B1) -> E (after planned maintenance); survey (A, D3)
+    or nothing -> E (no interruption). Only E / F alignment time is re-categorised.
     """
     seg = seg.copy()
     cat, det, grp = (
@@ -2511,6 +2513,8 @@ def _apply_alignment_recovery(seg, rules):
                     kind, src = "weather", i
                 elif c in ("B2a", "B2b"):
                     kind, src = "engineering", i
+                elif c == "B1":
+                    kind = "planned maintenance"
                 else:
                     kind = "none"
                 break
@@ -2527,6 +2531,9 @@ def _apply_alignment_recovery(seg, rules):
             elif kind == "engineering":
                 cat[take] = cat[src]
                 det[take] = "T539 recovery after engineering"
+            elif kind == "planned maintenance":
+                cat[take] = "E"
+                det[take] = "T539 recovery after planned maintenance"
             else:
                 cat[take] = "E"
                 det[take] = f"T539 recovery, no interruption before it ({kind})"
