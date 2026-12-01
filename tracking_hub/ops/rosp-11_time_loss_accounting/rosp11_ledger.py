@@ -2499,18 +2499,24 @@ def _apply_alignment_recovery(seg, rules):
 
 
 def _apply_d2(seg, rules):
-    """Whole-night faults: a non-override night with no survey science visit whose FAULT state covers the night to
-    within `d2_tolerance_min`. Its time not claimed by B1 or C becomes D2 (B2 cannot apply under a FAULT).
+    """Whole-night faults: a night with no survey science visit whose fault covers the night to within
+    `d2_tolerance_min`. Its time not claimed by B1 or C becomes D2 (B2 cannot apply under a FAULT).
+
+    The fault is the FAULT state together with any D1 / D2 override rows (FAULT_OVERRIDE_CATEGORIES): such a row
+    corrects the recorded state or the attribution of a fault, so the class follows the whole fault, not what is left
+    of the FAULT stretch beside the row (ROSP-58 finding 5). A night with an override row of any other category is
+    not tested; the rows keep their own category.
     """
     seg = seg.copy()
     claimed = seg.category.str.match(r"^(B1|B2|C)")
     fault_state = (seg.status >= 0) & ((seg.status & STATUS_BITS["FAULT"]) > 0)
+    fault_row = seg.on_override & seg.override_category.isin(FAULT_OVERRIDE_CATEGORIES)
     per_night = (
         seg.assign(
             night=seg.hours,
-            fault=np.where(fault_state, seg.hours, 0.0),
+            fault=np.where(fault_state | fault_row, seg.hours, 0.0),
             a1=np.where(seg.a1_evidence, seg.hours, 0.0),
-            override=seg.on_override.astype(float),
+            override=(seg.on_override & ~fault_row).astype(float),
         )
         .groupby("day_obs")[["night", "fault", "a1", "override"]]
         .sum()
