@@ -2363,7 +2363,10 @@ def _apply_startup(seg, windows, first_science, rules):
 
     The start-up alignment is the night's first T539 run if it begins before the first survey science visit with
     no weather (C) or fault (D1 / D2) time between -12 deg and its start; every other T539 run is a recovery
-    alignment (_apply_alignment_recovery). Inside the 10-min allowance, start-up alignment time and (before the
+    alignment (_apply_alignment_recovery). A fault already in force at -12 deg (FAULT-state or override D1 / D2 time
+    from the night's first segment on) does not interrupt the night but delays its start-up: the first T539 after it
+    is still the start-up, and a start-up overrun with no declared delay takes that fault's group (ROSP-58 finding 3;
+    `startup_fault_seg` points at the fault's last segment, resolved in _attribute_faults). Inside the 10-min allowance, start-up alignment time and (before the
     first survey visit) idle E / F time is A3. Start-up alignment time beyond the allowance, and the idle stretch
     from the end of the allowance to the first survey visit (stopping at any other category), is the start-up
     overrun: D1, or D4 with the declaration's group where a delay was declared before the first survey visit (a
@@ -2378,6 +2381,7 @@ def _apply_startup(seg, windows, first_science, rules):
     mids = 0.5 * (seg.start.values + seg.end.values)
     role = np.full(len(seg), "", dtype=object)
     group = np.full(len(seg), "", dtype=object)
+    fault_seg = np.full(len(seg), -1, dtype=np.int64)
     for day_obs in np.unique(seg.day_obs.values):
         idx = np.where(seg.day_obs.values == day_obs)[0]
         w = windows.loc[day_obs]
@@ -2385,14 +2389,28 @@ def _apply_startup(seg, windows, first_science, rules):
         t_first = first_science.get(day_obs, np.nan)
         has_first = bool(np.isfinite(t_first) and w.start <= t_first < w.end)
         startup_run = -1
+        night_start_fault = -1
         runs_here = [r for r in dict.fromkeys(run[idx]) if r >= 0]
         if runs_here:
             first_run = runs_here[0]
             r_start = seg.start.values[idx[run[idx] == first_run]].min()
             before = idx[m < r_start]
-            interrupted = any(c[0] == "C" or c in ("D1", "D2") for c in cat[before])
+            # A fault in force at -12 deg (from the night's first segment on) delays the start-up, it does not
+            # interrupt the night: only what comes after it can make the first T539 a recovery.
+            lead = 0
+            while (
+                lead < len(before)
+                and cat[before[lead]] in ("D1", "D2")
+                and det[before[lead]] in ("FAULT state", "override")
+            ):
+                lead += 1
+            interrupted = any(
+                c[0] == "C" or c in ("D1", "D2") for c in cat[before[lead:]]
+            )
             if (not has_first or r_start < t_first) and not interrupted:
                 startup_run = first_run
+                if lead:
+                    night_start_fault = int(before[lead - 1])
         # A declared delay (DOWNTIME state or an override D4 row) before the first survey visit makes the overrun D4.
         horizon = t_first if has_first else w.end
         declared = idx[
@@ -2420,6 +2438,7 @@ def _apply_startup(seg, windows, first_science, rules):
         cat[idx[over_align]] = overrun_cat
         det[idx[over_align]] = "start-up overrun (T539)"
         group[idx[over_align]] = overrun_group
+        fault_seg[idx[over_align]] = night_start_fault
         if has_first:
             declared_set = set(declared.tolist())
             for j in np.where((m >= w.start + allowance) & (m < t_first))[0]:
@@ -2430,12 +2449,14 @@ def _apply_startup(seg, windows, first_science, rules):
                     cat[i] = overrun_cat
                     det[i] = "start-up overrun"
                     group[i] = overrun_group
+                    fault_seg[i] = night_start_fault
                 else:
                     break
     seg["category"] = cat
     seg["detail"] = det
     seg["alignment_role"] = role
     seg["startup_group"] = group
+    seg["startup_fault_seg"] = fault_seg
     return seg
 
 
@@ -2542,7 +2563,8 @@ def _attribute_faults(seg, intervals, runs):
     FAULT-state D1/D2: the run's group (assign_primary_csc: primary CSC, CSC summary state, narrative log, or
     Operations decision for a hand-set FAULT with no cause recorded). D2 without a run of its own: the night's
     largest run. Override D rows: the row's `group` (pending if empty). D4 closed dome with nothing running:
-    Operations decision. Other D4 and the start-up overrun: pending. D3: not attributed.
+    Operations decision. The start-up overrun: the declared delay's group (D4), else the group of the fault in force
+    at -12 deg that delayed the start-up, else pending. Other D4: pending. D3: not attributed.
     """
     seg = seg.copy()
     run_of_interval = {}
@@ -2618,6 +2640,23 @@ def _attribute_faults(seg, intervals, runs):
         seg.startup_group.values != ""
     )
     group[su] = seg.startup_group.values[su]
+    # A start-up delayed by a fault in force at -12 deg: the overrun takes that fault's group (ROSP-58 finding 3).
+    ref = (
+        seg.startup_fault_seg.values
+        if "startup_fault_seg" in seg
+        else np.full(n, -1, dtype=np.int64)
+    )
+    su_fault = (
+        np.char.startswith(det.astype(str), "start-up overrun")
+        & (seg.startup_group.values == "")
+        & (ref >= 0)
+    )
+    for i in np.where(su_fault)[0]:
+        j = int(ref[i])
+        group[i], csc[i], sugg[i] = group[j] or PENDING, csc[j], sugg[j]
+        rule[i] = "start-up overrun after a fault in force at -12 deg" + (
+            f" ({rule[j]})" if rule[j] else ""
+        )
     group[np.isin(cat, ["D1", "D2", "D4"]) & (group == "")] = PENDING
     seg["fault_group"] = group
     seg["fault_csc"] = csc
