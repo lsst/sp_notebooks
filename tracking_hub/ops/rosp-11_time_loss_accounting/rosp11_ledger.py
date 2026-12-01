@@ -33,7 +33,7 @@ from astropy.time import Time, TimeDelta
 
 # Bumped whenever a function signature or a returned column changes, so the notebook can refuse a module
 # that does not match it (on Times Square the module is fetched from GitHub, not read from the checkout).
-MODULE_API_VERSION = 7
+MODULE_API_VERSION = 8
 
 TAXONOMY_VERSION = (
     "v1.0 (pending ROSP-24 sign-off; rule updates of 2026-11-16/17, rounds 3-6)"
@@ -87,6 +87,13 @@ PRECEDENCE = ("B1", "C", "B2", "D2", "D1", "D4", "D3", "E", "A", "F")
 # Override categories. B1 / C1 / C4 / C5 / D4 are the ROSP-42 file as merged; D1 / D2 / B2a are the ROSP-58
 # decision-2 proposal (attribution and recorded-state corrections), read if present.
 OVERRIDE_CATEGORIES = ("B1", "C1", "C4", "C5", "D4", "D1", "D2", "B2a")
+# Override rows of these categories are faults themselves: they clear a WEATHER bit on a FAULT, cover the gap before or
+# after a FAULT, or correct its attribution. They never end, split or remove a ROSP-12 fault episode; every other
+# category takes the time off the fault record (storm, off-sky recovery, planned maintenance, deliberate faults).
+FAULT_OVERRIDE_CATEGORIES = ("D1", "D2")
+# Override rows are written to the second, so a row that ends where a FAULT begins (or begins where it ends) can
+# overlap it by a fraction of a second; for an episode's override group and categories that is adjacent, not inside.
+ROW_EDGE_TOLERANCE_S = 1.0
 
 # Scheduler logevent_observatoryStatus bitmask (salIndex 1). status == 0 is UNKNOWN.
 STATUS_BITS = {
@@ -2804,11 +2811,23 @@ def alignment_table(seg):
     )
 
 
+def episode_barriers(overrides):
+    """The override rows that take time off the fault record for ROSP-12: every row but the D1 / D2 ones
+    (FAULT_OVERRIDE_CATEGORIES), which are faults themselves. None if there are none."""
+    if overrides is None or len(overrides) == 0:
+        return None
+    bar = overrides[~overrides.category.isin(FAULT_OVERRIDE_CATEGORIES)]
+    return bar if len(bar) else None
+
+
 def runs_on_override(runs, overrides):
-    """True for fault runs that overlap an override row (storm, off-sky recovery, planned maintenance, ...)."""
-    if runs is None or len(runs) == 0 or overrides is None or len(overrides) == 0:
+    """True for fault runs that overlap an override row that takes the time off the fault record (storm, off-sky
+    recovery, planned maintenance, a deliberate fault, ...). D1 / D2 rows do not: they are faults themselves
+    (episode_barriers)."""
+    bar = episode_barriers(overrides)
+    if runs is None or len(runs) == 0 or bar is None:
         return np.zeros(0 if runs is None else len(runs), dtype=bool)
-    t0, t1 = overrides.t0.values, overrides.t1.values
+    t0, t1 = bar.t0.values, bar.t1.values
     return np.array(
         [bool(((t0 < r.end) & (t1 > r.start)).any()) for r in runs.itertuples()],
         dtype=bool,
@@ -2834,6 +2853,10 @@ def fault_episodes(
     is the round-4 rule (same group, less than `join_min` apart), kept for comparison; join="none" keeps every
     stretch on its own. `on_override` False keeps the runs off override nights (the ROSP-12 headline), True only
     the runs on override nights (listed stretch by stretch: there is no science to separate them).
+
+    "Override night" here means a row of any category but D1 / D2 (episode_barriers). A D1 / D2 row is a fault
+    itself (it clears a WEATHER bit, covers the gap before or after a FAULT, or corrects the attribution), so it
+    never ends, splits or removes an episode; a D1 / D2 row with a group overlapping an episode sets its group.
 
     A stretch that an override night interrupts (the FAULT carried through it) is split there, and the part after
     the override night starts at its first run.
@@ -2899,17 +2922,18 @@ def fault_episodes(
         return "" if c is None or (isinstance(c, float) and np.isnan(c)) else str(c)
 
     ov = overrides if overrides is not None and len(overrides) else None
+    bar = episode_barriers(overrides)
 
     def split_at_overrides(g):
         # An unbroken FAULT carried through an override night leaves runs on both sides of it once the override
         # night's run is removed; the parts are separate stretches, so the override barrier below applies to them.
         g = g.sort_values("start").assign(after_override=False)
-        if ov is None or on_override or len(g) < 2:
+        if bar is None or on_override or len(g) < 2:
             return [g]
         cut = [
             i
             for i in range(1, len(g))
-            if ((ov.t0 < g.start.iloc[i]) & (ov.t1 > g.end.iloc[i - 1])).any()
+            if ((bar.t0 < g.start.iloc[i]) & (bar.t1 > g.end.iloc[i - 1])).any()
         ]
         parts = [g.iloc[a:b] for a, b in zip([0] + cut, cut + [len(g)])]
         return [parts[0]] + [p.assign(after_override=True) for p in parts[1:]]
@@ -2926,8 +2950,8 @@ def fault_episodes(
             if join == "science":
                 a, b = csc_of(prev), csc_of(g)
                 same = (a == b) if (a and b) else (group_of(prev) == group_of(g))
-                bridges_override = ov is not None and bool(
-                    ((ov.t0 < gap1) & (ov.t1 > gap0)).any()
+                bridges_override = bar is not None and bool(
+                    ((bar.t0 < gap1) & (bar.t1 > gap0)).any()
                 )
                 ok = (
                     same
@@ -2959,8 +2983,12 @@ def fault_episodes(
         group = a.group
         ov_cats = []
         if ov is not None:
+            edge = ROW_EDGE_TOLERANCE_S / SECONDS_PER_DAY
             for x in g.itertuples():
-                for o in ov[(ov.t0 < x.end) & (ov.t1 > x.start)].itertuples():
+                inside = (
+                    np.minimum(ov.t1.values, x.end) - np.maximum(ov.t0.values, x.start)
+                ) > edge
+                for o in ov[inside].itertuples():
                     ov_cats.append(o.category)
                     if o.category in ("D1", "D2") and o.group:
                         how, group = "override", o.group
