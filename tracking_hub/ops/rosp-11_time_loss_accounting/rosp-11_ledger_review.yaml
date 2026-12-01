@@ -23,3 +23,7 @@ parameters:
     type: boolean
     description: Show the detail tables (the shadow record by night)
     default: false
+  ledger_ref:
+    type: string
+    description: Branch, tag or commit of rosp11_ledger.py to fetch when the module is not beside the notebook (Times Square); ROSP11_LEDGER_REF overrides it in scripted runs
+    default: main
