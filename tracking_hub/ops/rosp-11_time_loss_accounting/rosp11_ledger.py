@@ -33,7 +33,7 @@ from astropy.time import Time, TimeDelta
 
 # Bumped whenever a function signature or a returned column changes, so the notebook can refuse a module
 # that does not match it (on Times Square the module is fetched from GitHub, not read from the checkout).
-MODULE_API_VERSION = 8
+MODULE_API_VERSION = 9
 
 TAXONOMY_VERSION = (
     "v1.0 (pending ROSP-24 sign-off; rule updates of 2026-11-16/17, rounds 3-6)"
@@ -84,9 +84,15 @@ GROUP_NAMES = OrderedDict(
     ]
 )
 PRECEDENCE = ("B1", "C", "B2", "D2", "D1", "D4", "D3", "E", "A", "F")
-# Override categories. B1 / C1 / C4 / C5 / D4 are the ROSP-42 file as merged; D1 / D2 / B2a are the ROSP-58
-# decision-2 proposal (attribution and recorded-state corrections), read if present.
-OVERRIDE_CATEGORIES = ("B1", "C1", "C4", "C5", "D4", "D1", "D2", "B2a")
+# Override categories of `state` rows. B1 / C1 / C4 / C5 / D4 are the ROSP-42 file as first merged; D1 / D2 / B2a / C2
+# came with ROSP-58 (recorded-state corrections after the return to sky, sp_notebooks #43).
+OVERRIDE_CATEGORIES = ("B1", "C1", "C2", "C4", "C5", "D4", "D1", "D2", "B2a")
+# Row kinds (ROSP-58, sp_notebooks #43; a file without a `kind` column is all `state` rows). A `state` row replaces the
+# recorded state inside its window. A `group` row sets the fault group of the fault time it covers, and an `episode`
+# row that of a whole fault episode, which may span nights. The two attribution kinds never replace the recorded state
+# and never end, split or remove a ROSP-12 fault episode.
+OVERRIDE_KINDS = ("state", "group", "episode")
+ATTRIBUTION_KINDS = ("group", "episode")
 # Override rows of these categories are faults themselves: they clear a WEATHER bit on a FAULT, cover the gap before or
 # after a FAULT, or correct its attribution. They never end, split or remove a ROSP-12 fault episode; every other
 # category takes the time off the fault record (storm, off-sky recovery, planned maintenance, deliberate faults).
@@ -361,6 +367,9 @@ class Rules:
     rain_stale_h: float = 3.0
     standby_lead_h: float = 6.0
     d2_tolerance_min: float = 30.0
+    # D4 that measurement finds inside a C5 override row (EFD weather data within limits): weather rows carry no group,
+    # so the ledger gives this time the off-sky recovery group (ROSP-58 decision 4).
+    c5_d4_group: str = "Site and external"
     max_state_age_h: float = 30.0
     fault_onset_tolerance_s: float = 120.0
     fault_onset_lookback_h: float = 24.0
@@ -478,6 +487,10 @@ RULE_NOTES = {
     "d2_tolerance_min": (
         "pending",
         "ROSP-49 'whole-night fault' with Lynne's 30-minute tolerance",
+    ),
+    "c5_d4_group": (
+        "pending",
+        "ROSP-58 decision 4: agreed by Erik 2026-12-01 (override README, sp_notebooks #43); Sandrine asked",
     ),
     "max_state_age_h": ("parameter", "from fault_downtime"),
     "fault_onset_tolerance_s": (
@@ -706,13 +719,22 @@ def resolve_overrides_source(source=None, ref="main"):
 def prepare_overrides(ov):
     """Validate an override table and add the columns the ledger uses (TAI window, flags).
 
-    Rows may cover a whole dayObs (12:00 UT to 12:00 UT) or a window inside it; windows must not overlap.
-    `category` must be one of OVERRIDE_CATEGORIES; `group` (optional) is the attribution group of D rows.
+    `kind` (ROSP-58; a table without the column is all `state` rows):
+    - `state` rows cover a whole dayObs (12:00 UT to 12:00 UT) or a window inside it, carry a `category` from
+      OVERRIDE_CATEGORIES, and must not overlap each other;
+    - `group` rows lie inside their dayObs and `episode` rows start in it (and may run on into later nights). Both
+      carry a `group` and no `states` or `category`; they never replace the recorded state (apply_attribution_rows).
+    `group`, where given, must be one of FAULT_GROUPS (on a `state` row it is the attribution group of a D row).
     """
     ov = ov.copy()
+    if "kind" not in ov:
+        ov["kind"] = "state"
+    ov["kind"] = ov["kind"].fillna("").astype(str).str.strip()
     if "group" not in ov:
         ov["group"] = ""
-    ov["group"] = ov["group"].fillna("").astype(str)
+    ov["group"] = ov["group"].fillna("").astype(str).str.strip()
+    for c in ("states", "category"):
+        ov[c] = ov[c].fillna("").astype(str).str.strip()
     ov["planned_downtime"] = (
         ov.planned_downtime.astype(str).str.upper().isin(["TRUE", "1"])
     )
@@ -721,31 +743,38 @@ def prepare_overrides(ov):
     day_start = pd.to_datetime(ov.day_obs.astype(str), format="%Y%m%d") + pd.Timedelta(
         hours=12
     )
-    outside = ov[
-        (ov.start_utc < day_start)
-        | (ov.end_utc > day_start + pd.Timedelta(days=1))
-        | (ov.end_utc <= ov.start_utc)
-    ]
-    if len(outside):
-        raise ValueError(
-            f"override windows must lie inside 12:00 UT to 12:00 UT of their dayObs: {outside.day_obs.tolist()}"
-        )
-    unknown = ov[~ov.category.isin(OVERRIDE_CATEGORIES)]
-    if len(unknown):
-        raise ValueError(
-            f"override category not in {OVERRIDE_CATEGORIES}: {unknown.day_obs.tolist()}"
-        )
-    ov["whole_night"] = (ov.start_utc == day_start) & (
-        ov.end_utc == day_start + pd.Timedelta(days=1)
+    day_end = day_start + pd.Timedelta(days=1)
+
+    def reject(mask, what):
+        if mask.any():
+            raise ValueError(f"override rows {what}: {ov.day_obs[mask].tolist()}")
+
+    reject(~ov.kind.isin(OVERRIDE_KINDS), f"with a kind not in {OVERRIDE_KINDS}")
+    is_state = ov.kind == "state"
+    is_episode = ov.kind == "episode"
+    reject(
+        (ov.end_utc <= ov.start_utc)
+        | (ov.start_utc < day_start)
+        | (ov.start_utc >= day_end)
+        | (~is_episode & (ov.end_utc > day_end)),
+        "outside 12:00 UT to 12:00 UT of their dayObs (only an episode row may run on past it)",
     )
-    labels = (
-        ov.states.fillna("")
-        .astype(str)
-        .str.split("|")
-        .apply(lambda s: {x.strip() for x in s})
+    reject(
+        is_state & ~ov.category.isin(OVERRIDE_CATEGORIES),
+        f"of kind state with a category not in {OVERRIDE_CATEGORIES}",
     )
-    ov["has_weather"] = labels.apply(lambda s: "WEATHER" in s)
-    ov["has_downtime"] = labels.apply(lambda s: "DOWNTIME" in s)
+    reject(
+        ~is_state & ((ov.states != "") | (ov.category != "") | (ov.group == "")),
+        "of kind group or episode that have states or a category, or no group",
+    )
+    reject(
+        (ov.group != "") & ~ov.group.isin(FAULT_GROUPS),
+        "with a group not in FAULT_GROUPS",
+    )
+    ov["whole_night"] = is_state & (ov.start_utc == day_start) & (ov.end_utc == day_end)
+    labels = ov.states.str.split("|").apply(lambda s: {x.strip() for x in s})
+    ov["has_weather"] = is_state & labels.apply(lambda s: "WEATHER" in s)
+    ov["has_downtime"] = is_state & labels.apply(lambda s: "DOWNTIME" in s)
     ov["t0"] = Time(
         ov.start_utc.values.astype("datetime64[ns]"), format="datetime64", scale="utc"
     ).tai.mjd
@@ -753,13 +782,28 @@ def prepare_overrides(ov):
         ov.end_utc.values.astype("datetime64[ns]"), format="datetime64", scale="utc"
     ).tai.mjd
     ov = ov.sort_values("t0").reset_index(drop=True)
-    if (ov.t0.values[1:] < ov.t1.values[:-1]).any():
-        raise ValueError("override windows overlap")
+    st = ov[ov.kind == "state"]
+    if (st.t0.values[1:] < st.t1.values[:-1]).any():
+        raise ValueError("state override windows overlap")
     return ov
 
 
+def state_rows(ov):
+    """The `state` rows of a prepared override table: the ones that replace the recorded state."""
+    if ov is None or len(ov) == 0 or "kind" not in ov:
+        return ov
+    return ov[ov.kind == "state"].reset_index(drop=True)
+
+
+def attribution_rows(ov):
+    """The `group` and `episode` rows of a prepared override table (empty if there are none)."""
+    if ov is None or len(ov) == 0 or "kind" not in ov:
+        return ov.iloc[0:0] if ov is not None else None
+    return ov[ov.kind.isin(ATTRIBUTION_KINDS)].reset_index(drop=True)
+
+
 def read_overrides(source=None, ref="main"):
-    """The ROSP-42 override table (one row per window) and a provenance dict (URL, commit SHA, blob SHA)."""
+    """The ROSP-42 override table (one row per window, all kinds) and a provenance dict (URL, commit SHA, blob SHA)."""
     prov = resolve_overrides_source(source, ref)
     url = prov["url"]
     if re.match(r"https?://", url):
@@ -770,7 +814,14 @@ def read_overrides(source=None, ref="main"):
     prov["blob_sha"] = git_blob_sha(data)
     ov = pd.read_csv(
         io.BytesIO(data),
-        dtype={"day_obs": int, "states": str, "planned_downtime": str, "category": str},
+        dtype={
+            "day_obs": int,
+            "states": str,
+            "planned_downtime": str,
+            "category": str,
+            "kind": str,
+            "group": str,
+        },
         keep_default_na=False,
     )
     ov = prepare_overrides(ov)
@@ -780,18 +831,20 @@ def read_overrides(source=None, ref="main"):
         np.where(ov.has_weather, "C", np.where(ov.has_downtime, "D4", "?")),
     )
     consistent = [
-        c in ("D1", "D2", "B2a")
+        k != "state"
+        or c in ("D1", "D2", "B2a")
         or (e == "B1" and c == "B1")
-        or (e == "C" and c in ("C1", "C4", "C5"))
+        or (e == "C" and c in ("C1", "C2", "C4", "C5"))
         or (e == "D4" and c == "D4")
-        for e, c in zip(expected, ov.category)
+        for k, e, c in zip(ov.kind, expected, ov.category)
     ]
     prov["inconsistent_rows"] = ov.day_obs[~np.array(consistent)].tolist()
     prov["n_rows"] = len(ov)
+    prov["kinds"] = {k: int((ov.kind == k).sum()) for k in OVERRIDE_KINDS}
     prov["first"] = int(ov.day_obs.min()) if len(ov) else None
     prov["last"] = int(ov.day_obs.max()) if len(ov) else None
     prov["has_group_column"] = bool(ov.group.ne("").any())
-    prov["partial_windows"] = int((~ov.whole_night).sum())
+    prov["partial_windows"] = int(((ov.kind == "state") & ~ov.whole_night).sum())
     return ov, prov
 
 
@@ -2100,10 +2153,14 @@ def build_ledger(
 ):
     """Assign every part of every observable night to one category.
 
-    `overrides` is the prepared override table; `cam` the allskycam frames with a `cloudy` flag (cloud_flags);
-    `wxm` the per-minute Weather Constraints evidence (weather_minutes). Returns a segment table: one row per
-    elementary segment with day_obs, start, end, hours, category, detail, the evidence used, and the fault group.
+    `overrides` is the prepared override table (prepare_overrides): its `state` rows replace the recorded state, and
+    its `group` / `episode` rows set fault groups afterwards (apply_attribution_rows); `cam` the allskycam frames
+    with a `cloudy` flag (cloud_flags); `wxm` the per-minute Weather Constraints evidence (weather_minutes). Returns a
+    segment table: one row per elementary segment with day_obs, start, end, hours, category, detail, the evidence
+    used, and the fault group.
     """
+    attribution = attribution_rows(overrides)
+    overrides = state_rows(overrides)
     gaps = seq["gaps"]
     d3_iv, e_gap_iv = split_gap_excess(gaps, intervals, seq["activity"], d3_cap_s)
 
@@ -2123,6 +2180,8 @@ def build_ledger(
         edges += [cam.t.values - 0.5 * MINUTE, cam.t.values + 0.5 * MINUTE]
     if len(overrides):
         edges += [overrides.t0.values, overrides.t1.values]
+    if len(attribution):
+        edges += [attribution.t0.values, attribution.t1.values]
     allowance = rules.startup_allowance_min / 1440.0
     edges += [
         windows.start.values + allowance,
@@ -2366,9 +2425,13 @@ def build_ledger(
     for key, val in applies.items():
         seg[f"applies_{key}"] = val
 
-    # 8. Fault attribution, then recovery alignments (which take the group of the interruption they follow).
-    seg = _attribute_faults(seg, intervals, runs)
+    # 8. Fault attribution, then recovery alignments (which take the group of the interruption they follow). The
+    # attribution rows go before the alignments, so that a recovery takes the corrected group, and again after them,
+    # for D time an alignment adds inside a group row's window (applying a row twice changes nothing).
+    seg = _attribute_faults(seg, intervals, runs, rules)
+    seg = apply_attribution_rows(seg, runs, attribution)
     seg = _apply_alignment_recovery(seg, rules)
+    seg = apply_attribution_rows(seg, runs, attribution)
     seg["provisional"] = seg.provisional & (seg.category == "C3")
     seg.attrs["d3_cap_s"] = d3_cap_s
     return seg
@@ -2580,12 +2643,13 @@ def _apply_d2(seg, rules):
     return seg
 
 
-def _attribute_faults(seg, intervals, runs):
+def _attribute_faults(seg, intervals, runs, rules):
     """Fault group of D1 / D2 / D4 segments.
 
     FAULT-state D1/D2: the run's group (assign_primary_csc: primary CSC, CSC summary state, narrative log, or
     Operations decision for a hand-set FAULT with no cause recorded). D2 without a run of its own: the night's
-    largest run. Override D rows: the row's `group` (pending if empty). D4 closed dome with nothing running:
+    largest run. Override D rows: the row's `group` (pending if empty). D4 measured inside a C5 row: the row's
+    `group`, else `rules.c5_d4_group` (weather rows carry no group, ROSP-58 decision 4). D4 closed dome with nothing running:
     Operations decision. The start-up overrun: the declared delay's group (D4), else the group of the fault in force
     at -12 deg that delayed the start-up, else pending. Other D4: pending. D3: not attributed.
     """
@@ -2654,7 +2718,9 @@ def _attribute_faults(seg, intervals, runs):
     )
     c5d4 = det == "override C5 with EFD weather data within limits"
     group[c5d4] = np.where(
-        seg.override_group.values[c5d4] != "", seg.override_group.values[c5d4], PENDING
+        seg.override_group.values[c5d4] != "",
+        seg.override_group.values[c5d4],
+        rules.c5_d4_group or PENDING,
     )
     group[(cat == "D4") & (det == "closed dome, good conditions, nothing running")] = (
         OPERATIONS_DECISION
@@ -2686,6 +2752,63 @@ def _attribute_faults(seg, intervals, runs):
     seg["suggested_group"] = sugg
     seg["fault_rule"] = rule
     return seg
+
+
+def attribution_hits(runs, row):
+    """fault_run ids of the runs that one `group` / `episode` row overlaps by more than ROW_EDGE_TOLERANCE_S."""
+    if runs is None or len(runs) == 0:
+        return []
+    edge = ROW_EDGE_TOLERANCE_S / SECONDS_PER_DAY
+    ov = np.minimum(runs.end.values, row.t1) - np.maximum(runs.start.values, row.t0)
+    return [int(x) for x in runs.fault_run.values[ov > edge]]
+
+
+def apply_attribution_rows(seg, runs, attribution):
+    """Set the fault group from the `group` and `episode` override rows (ROSP-58); the recorded state stands.
+
+    A row sets the group of every fault run (one FAULT stretch in one night) it overlaps by more than
+    ROW_EDGE_TOLERANCE_S: all of the run's D1 / D2 time, inside the window or not, so that a window written to the
+    second never leaves a sliver of the run with the old group. A `group` row also sets the group of D1 / D2 / D4
+    time inside its window that belongs to no fault run (a start-up overrun, a recovery alignment); an `episode` row
+    sets only its episode's runs. Rows apply in time order, so a later row wins where two cover the same run. D3 is
+    never attributed. `fault_group_auto` keeps the group from before the rows (ROSP-25 counts what they changed).
+    """
+    if "fault_group_auto" not in seg:
+        seg = seg.assign(fault_group_auto=seg.fault_group)
+    if attribution is None or len(attribution) == 0:
+        return seg
+    seg = seg.copy()
+    edge = ROW_EDGE_TOLERANCE_S / SECONDS_PER_DAY
+    cat = seg.category.values
+    in_run = seg.fault_run.notna().values
+    for row in attribution.sort_values("t0").itertuples():
+        hit = seg.fault_run.isin(attribution_hits(runs, row)).values & np.isin(
+            cat, ["D1", "D2"]
+        )
+        inside = (
+            (row.kind == "group")
+            & (seg.start.values >= row.t0 - edge)
+            & (seg.end.values <= row.t1 + edge)
+            & ~in_run
+            & np.isin(cat, ["D1", "D2", "D4"])
+        )
+        seg.loc[hit | inside, "fault_group"] = row.group
+    return seg
+
+
+def rekey_attributed_runs(runs, attribution):
+    """Fault runs re-keyed by the `group` / `episode` override rows, for ROSP-12 (fault_episodes): the row's group,
+    no CSC (the row names a group, not a CSC), and the row kind as the attribution rule.
+    """
+    if runs is None or len(runs) == 0 or attribution is None or len(attribution) == 0:
+        return runs
+    runs = runs.copy()
+    for row in attribution.sort_values("t0").itertuples():
+        m = runs.fault_run.isin(attribution_hits(runs, row))
+        runs.loc[m, "group"] = row.group
+        runs.loc[m, "primary_csc"] = ""
+        runs.loc[m, "primary_rule"] = f"override {row.kind} row ({row.day_obs})"
+    return runs
 
 
 def apply_group_corrections(seg, corrections):
@@ -2881,7 +3004,9 @@ def alignment_table(seg):
 
 def episode_barriers(overrides):
     """The override rows that take time off the fault record for ROSP-12: every row but the D1 / D2 ones
-    (FAULT_OVERRIDE_CATEGORIES), which are faults themselves. None if there are none."""
+    (FAULT_OVERRIDE_CATEGORIES), which are faults themselves, and the `group` / `episode` rows, which only attribute.
+    None if there are none."""
+    overrides = state_rows(overrides)
     if overrides is None or len(overrides) == 0:
         return None
     bar = overrides[~overrides.category.isin(FAULT_OVERRIDE_CATEGORIES)]
@@ -2922,9 +3047,11 @@ def fault_episodes(
     stretch on its own. `on_override` False keeps the runs off override nights (the ROSP-12 headline), True only
     the runs on override nights (listed stretch by stretch: there is no science to separate them).
 
-    "Override night" here means a row of any category but D1 / D2 (episode_barriers). A D1 / D2 row is a fault
-    itself (it clears a WEATHER bit, covers the gap before or after a FAULT, or corrects the attribution), so it
+    "Override night" here means a `state` row of any category but D1 / D2 (episode_barriers). A D1 / D2 row is a
+    fault itself (it clears a WEATHER bit, covers the gap before or after a FAULT, or corrects the attribution), so it
     never ends, splits or removes an episode; a D1 / D2 row with a group overlapping an episode sets its group.
+    `group` / `episode` rows (ROSP-58) re-key the runs they overlap before stretches are joined
+    (rekey_attributed_runs), so an episode row joins its runs into one episode of its group.
 
     A stretch that an override night interrupts (the FAULT carried through it) is split there, and the part after
     the override night starts at its first run.
@@ -2960,6 +3087,8 @@ def fault_episodes(
     ]
     if runs is None or len(runs) == 0:
         return pd.DataFrame(columns=cols).set_index("episode")
+    runs = rekey_attributed_runs(runs, attribution_rows(overrides))
+    overrides = state_rows(overrides)
     on_ov = runs_on_override(runs, overrides)
     r = runs[on_ov == bool(on_override)].sort_values("start").copy()
     if on_override:
@@ -3040,12 +3169,16 @@ def fault_episodes(
         a = named.iloc[0] if len(named) else first
         rule = str(a.primary_rule)
         how = (
-            "narrative note"
-            if rule.startswith("hand-set FAULT; cause")
+            "override"
+            if rule.startswith("override ")
             else (
-                "Operations decision"
-                if rule.startswith("hand-set FAULT; no cause")
-                else "CSC"
+                "narrative note"
+                if rule.startswith("hand-set FAULT; cause")
+                else (
+                    "Operations decision"
+                    if rule.startswith("hand-set FAULT; no cause")
+                    else "CSC"
+                )
             )
         )
         group = a.group
@@ -3337,6 +3470,7 @@ OVERRIDE_RAW_COLUMNS = [
     "day_obs",
     "start_utc",
     "end_utc",
+    "kind",
     "states",
     "planned_downtime",
     "category",
@@ -3350,7 +3484,7 @@ def _raw_overrides(ov):
     raw = ov.copy()
     for c in OVERRIDE_RAW_COLUMNS:
         if c not in raw:
-            raw[c] = ""
+            raw[c] = "state" if c == "kind" else ""
     return raw[OVERRIDE_RAW_COLUMNS]
 
 
@@ -3369,6 +3503,7 @@ def correction_rows(corrections):
                 "end_utc": pd.Timestamp(
                     Time(c["end"], format="mjd", scale="tai").utc.datetime
                 ),
+                "kind": "state",
                 "states": c.get("states", ""),
                 "planned_downtime": "FALSE",
                 "category": c["category"],
@@ -3378,6 +3513,21 @@ def correction_rows(corrections):
             }
         )
     return pd.DataFrame(rows, columns=OVERRIDE_RAW_COLUMNS)
+
+
+def correction_in_overrides(c, overrides):
+    """True if the override file already carries what-if correction `c`, so applying it again would double it (a
+    "window" that a `state` row overlaps, a "fault_group" night with a `group` / `episode` row, an "override_group"
+    with no row of its category left without a group)."""
+    st, at = state_rows(overrides), attribution_rows(overrides)
+    if c["kind"] == "window":
+        return bool(len(st)) and bool(((st.t0 < c["end"]) & (st.t1 > c["start"])).any())
+    if c["kind"] == "fault_group":
+        return bool(len(at)) and bool((at.day_obs == int(c["day_obs"])).any())
+    if c["kind"] == "override_group":
+        rows = st[st.category == c["category"]] if len(st) else st
+        return bool(len(rows)) and bool((rows.group != "").all())
+    return False
 
 
 def ledger_with_corrections(inputs, corrections):
@@ -3390,7 +3540,11 @@ def ledger_with_corrections(inputs, corrections):
     ov = _raw_overrides(inputs["overrides"])
     for c in corrections:
         if c["kind"] == "override_group":
-            m = (ov.category == c["category"]) & (ov.group.fillna("") == "")
+            m = (
+                (ov.kind == "state")
+                & (ov.category == c["category"])
+                & (ov.group.fillna("") == "")
+            )
             ov.loc[m, "group"] = c["group"]
     extra = correction_rows(corrections)
     if len(extra):
