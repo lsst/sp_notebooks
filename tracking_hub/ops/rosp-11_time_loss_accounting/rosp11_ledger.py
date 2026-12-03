@@ -376,7 +376,7 @@ class Rules:
     fault_onset_tolerance_s: float = 120.0
     fault_onset_lookback_h: float = 24.0
     # An in-use CSC that goes OFFLINE during the night and is still OFFLINE when a fault run starts counts as having
-    # entered FAULT at that moment, for the primary CSC only (the D hours still come from the FAULT state).
+    # entered FAULT at that moment, for the primary CSC only (the D hours still come from the FAULT state). ROSP-62.
     offline_as_fault_onset: bool = True
     # Narrative-log window for a hand-set FAULT: from this long before the FAULT episode began to the run's end.
     narrative_margin_min: float = 30.0
@@ -500,8 +500,8 @@ RULE_NOTES = {
     "max_state_age_h": ("parameter", "from fault_downtime"),
     "offline_as_fault_onset": (
         "pending",
-        "Brian 2026-12-03: OFFLINE = entering FAULT for attribution (20261201 camera cryo shutdown); 1027-1202 only "
-        "MTCamera goes OFFLINE at night",
+        "ROSP-62 (proposed 2026-12-02): OFFLINE = entering FAULT for attribution (20261201 camera cryo shutdown, "
+        "FRACAS-488); 0629-1202: 19 night OFFLINE entries (17 LSSTCam, 2 MTMount), 2 decide a run",
     ),
     "fault_onset_tolerance_s": (
         "parameter",
