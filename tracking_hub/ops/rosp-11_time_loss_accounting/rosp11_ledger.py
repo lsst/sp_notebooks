@@ -112,6 +112,8 @@ STATUS_BITS = {
 }
 NO_STATE = -1  # no fresh status message (telemetry gap, or before the first message)
 SUMMARY_STATE_FAULT = 3
+SUMMARY_STATE_ENABLED = 2
+SUMMARY_STATE_OFFLINE = 4
 
 # ROSP-24 fault attribution groups (Q5, the mapping check by the subsystem leads, is still open).
 PENDING = "Pending attribution"
@@ -373,6 +375,9 @@ class Rules:
     max_state_age_h: float = 30.0
     fault_onset_tolerance_s: float = 120.0
     fault_onset_lookback_h: float = 24.0
+    # An in-use CSC that goes OFFLINE during the night and is still OFFLINE when a fault run starts counts as having
+    # entered FAULT at that moment, for the primary CSC only (the D hours still come from the FAULT state).
+    offline_as_fault_onset: bool = True
     # Narrative-log window for a hand-set FAULT: from this long before the FAULT episode began to the run's end.
     narrative_margin_min: float = 30.0
 
@@ -493,6 +498,11 @@ RULE_NOTES = {
         "ROSP-58 decision 4: agreed by Erik 2026-12-01 (override README, sp_notebooks #43); Sandrine asked",
     ),
     "max_state_age_h": ("parameter", "from fault_downtime"),
+    "offline_as_fault_onset": (
+        "pending",
+        "Brian 2026-12-03: OFFLINE = entering FAULT for attribution (20261201 camera cryo shutdown); 1027-1202 only "
+        "MTCamera goes OFFLINE at night",
+    ),
     "fault_onset_tolerance_s": (
         "parameter",
         "first CSC into FAULT, from CSC summaryState",
@@ -1141,7 +1151,41 @@ def narrative_cause(narrative, t0, t1):
     return best, quote[best]
 
 
-def assign_primary_csc(runs, summary_states, rules, narrative=None):
+def offline_entries(summary_states, windows):
+    """In-use CSCs that went OFFLINE during an observable night: a list of (csc, t_offline, t_left), TAI MJD.
+
+    In use: ENABLED at the night's -12 deg start or at some point between then and going OFFLINE (a CSC taken
+    OFFLINE in the daytime, e.g. for a filter change, does not count). `t_left` is when it next left OFFLINE (inf if
+    it has not yet).
+    """
+    out = []
+    if windows is None or len(windows) == 0:
+        return out
+    lo, hi = windows.start.values, windows.end.values
+    for csc, (times, states, _) in summary_states.items():
+        if len(times) == 0:
+            continue
+        for i in np.where(states == SUMMARY_STATE_OFFLINE)[0]:
+            if i > 0 and states[i - 1] == SUMMARY_STATE_OFFLINE:
+                continue
+            k = np.searchsorted(lo, times[i], side="right") - 1
+            if k < 0 or times[i] >= hi[k]:
+                continue
+            j0 = np.searchsorted(times, lo[k], side="right") - 1
+            if not (states[max(j0, 0) : i] == SUMMARY_STATE_ENABLED).any():
+                continue
+            left = np.where(states[i + 1 :] != SUMMARY_STATE_OFFLINE)[0]
+            out.append(
+                (
+                    csc,
+                    float(times[i]),
+                    float(times[i + 1 + left[0]]) if len(left) else np.inf,
+                )
+            )
+    return out
+
+
+def assign_primary_csc(runs, summary_states, rules, narrative=None, windows=None):
     """The primary CSC and group of each fault run.
 
     A run with a CSC clause: the first CSC of the onset set to have entered FAULT (CSC summaryState decides when
@@ -1150,9 +1194,17 @@ def assign_primary_csc(runs, summary_states, rules, narrative=None):
     (from `narrative_margin_min` before the FAULT episode began to the run's end) that names a cause sets the
     group; failing that the group is Operations decision (ROSP-58, 2026-11-17). The 24 h look-back stays only as
     `suggested_group`.
+
+    With `rules.offline_as_fault_onset` and the night `windows`, an in-use CSC that went OFFLINE during a night
+    (offline_entries) and is still OFFLINE at the run's start counts as entering FAULT when it went OFFLINE: if that
+    is before the fault began (the primary's FAULT entry, else the FAULT episode start), it is the primary. A CSC
+    taken OFFLINE after another one faulted (a recovery step) never takes the run.
     """
     tol = rules.fault_onset_tolerance_s / SECONDS_PER_DAY
     lookback = rules.fault_onset_lookback_h / 24.0
+    offline = (
+        offline_entries(summary_states, windows) if rules.offline_as_fault_onset else []
+    )
     out = {
         k: []
         for k in (
@@ -1256,6 +1308,20 @@ def assign_primary_csc(runs, summary_states, rules, narrative=None):
                     else "only CSC named"
                 ) + where
             group = csc_group(primary)
+        if offline:
+            began = entered if np.isfinite(entered) else r.episode_start
+            first = min(
+                (
+                    (t_off, csc)
+                    for csc, t_off, t_left in offline
+                    if t_off <= began + tol and t_off <= r.start + tol < t_left
+                ),
+                default=None,
+            )
+            if first is not None and first[1] != primary:
+                entered, primary = first
+                group = csc_group(primary)
+                rule = "in-use CSC OFFLINE before the FAULT (summaryState)"
         if stale:
             rule += f" (the {stale} clause from earlier in the stretch had recovered)"
         for key, v in zip(out, (primary, rule, entered, group, suggested, quote)):
