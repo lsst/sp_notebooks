@@ -5,7 +5,7 @@ Times Square notebooks for the 12 Tier 1 system-performance metrics tracked by t
 Each metric is a Jira epic, `ROSP-1` through `ROSP-12`
 (<https://rubinobs.atlassian.net/browse/ROSP-N>). Apart from ROSP-2, the official notebooks
 are currently **stubs**: they document the metric and validate parameters but compute nothing yet.
-Diagnostic notebooks beside them (see below) do compute; ROSP-11 has three.
+Diagnostic notebooks beside them (see below) do compute; ROSP-11 has four.
 
 ## Layout
 
@@ -61,3 +61,11 @@ has no recursive wildcard, so a sidecar in a subfolder like `dev/sub/x.yaml` wou
 
 Where shared helper code should live is still to be decided. Until then, do not use
 relative imports between notebooks or folders here.
+
+ROSP-11 is the trial case: its official notebook keeps its helper functions in
+`rosp11_ledger.py` in the same folder. Times Square executes only the notebook, not a
+checkout, so the notebook imports the file when it sits beside it and otherwise fetches it
+from GitHub at the ref given by its `ledger_ref` parameter (default `main`), and it records
+the file's git blob SHA and the ref in its provenance box. Its companion
+diagnostic notebook `rosp-11_ledger_review.ipynb` loads it the same way; no other notebook
+imports it.
