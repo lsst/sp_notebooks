@@ -24,3 +24,7 @@ parameters:
     type: integer
     description: Last dayObs (inclusive); nights that have not started yet are skipped
     default: 20261231
+  verbose:
+    type: boolean
+    description: Show the bookkeeping output (row counts, fetch times, checks that passed, supporting tables)
+    default: false
