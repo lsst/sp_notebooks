@@ -23,7 +23,7 @@ parameters:
   science_programs:
     type: string
     description: Comma-separated science programs (bare numbers become BLOCK-<n>); empty for all programs
-    default: "407, 408, 416, 417, 419, 421"
+    default: "407, 408, 416, 417, 419, 421, 430"
   min_psf_stars:
     type: integer
     description: Drop visits with fewer PSF stars (visit1_quicklook.n_psf_star_total) than this; 0 disables the cut
