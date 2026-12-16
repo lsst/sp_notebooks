@@ -1,5 +1,12 @@
 title: 'ROSP-10: Open-shutter fraction and slew/settle time'
-description: Open-shutter fraction and slew/settle time. PTH Tier 1 metric — stub, not yet implemented.
+description: >
+  Open-shutter fraction and slew/settle time. PTH Tier 1 metric, method v1.1 (draft; no baseline frozen). Section 1:
+  the fraction of the selected time (observable night minus the ROSP-11 time-loss ledger's planned maintenance B1,
+  weather C, long faults D2 and unplanned downtime D4; engineering retained) during which the shutter was open on survey images (EFD startShutterOpen to
+  endShutterClose), with the absolute survey open-shutter time per night.
+  Section 2: the standard-cadence inter-visit interval (OSS-REQ-0289: median and mean against 5 s and 10 s), with
+  deep-drilling intervals reported separately, decomposed into thirteen EFD-bounded segments and ranked by nights-per-year
+  cost (method from ROSP-23). Observatory state is corrected by the shared observatory_state_overrides.csv.
 authors:
   - name: Erik Dennihy
 tags:
@@ -8,7 +15,6 @@ tags:
   - rosp-10
   - category-1
   - layer-3
-  - stub
 parameters:
   start_dayobs:
     type: integer
@@ -16,5 +22,13 @@ parameters:
     default: 20260629
   end_dayobs:
     type: integer
-    description: Last dayObs (inclusive)
+    description: Last dayObs (inclusive); nights that have not started yet are skipped
     default: 20261231
+  verbose:
+    type: boolean
+    description: Show the bookkeeping output (row counts, fetch times, checks that passed, supporting tables)
+    default: false
+  ledger_ref:
+    type: string
+    description: Branch, tag or commit of rosp11_ledger.py to fetch when the module is not found locally (Times Square); ROSP11_LEDGER_REF overrides it in scripted runs
+    default: main
