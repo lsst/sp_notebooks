@@ -350,12 +350,12 @@ class Rules:
     # Visit gaps (ROSP-60, proposed 2026-12-18; provisional until it is accepted). The excess of a gap between two
     # consecutive survey exposures is the gap minus the kinematic slew model with `slew_model_settle_s` of settle
     # time. A same-band gap whose excess is above `gap_excess_ceiling_s` is stalled: the whole gap is D3. Every other
-    # gap is A2, whole (a filter-change gap up to its own ceiling). The ceiling is a fixed number, frozen with the baseline, never a percentile of the data.
+    # gap is A2, whole, including every filter-change gap (ROSP-64). The ceiling is a fixed number, frozen with the baseline, never a percentile of the data.
     slew_model_settle_s: float = 0.0
     gap_excess_ceiling_s: float = 30.0
-    # Gaps with a filter change have their own ceiling: the model's filter-change time is too short (median excess
-    # 16 s, 95th percentile 53 s). None = a filter-change gap is never stalled.
-    gap_filter_change_ceiling_s: float | None = 60.0
+    # Gaps with a filter change: None = never stalled, always A2. The model's filter-change time is too short for
+    # the same-band ceiling; a ceiling for them is deferred to ROSP-64.
+    gap_filter_change_ceiling_s: float | None = None
     # A gap with no model value (no pointing) is stalled when the gap itself is longer than this.
     gap_fallback_s: float = 60.0
     activity_join_min: float = 10.0
@@ -465,9 +465,8 @@ RULE_NOTES = {
     ),
     "gap_filter_change_ceiling_s": (
         "pending",
-        "ROSP-60 open item, not in the proposal of 2026-12-18: 60 s, just above the bulk of the filter-change "
-        "excess (95th percentile 53 s; 22 gaps above 60 s, 20 above 90 s on 20260629-20261217). None = always A2, "
-        "which leaves gaps of up to 50 min in A2",
+        "ROSP-64 (open): no ceiling for filter-change gaps yet, so they are always A2 (ROSP-60); an unreported "
+        "fault during a filter change is not counted as lost time until ROSP-64 sets one",
     ),
     "gap_fallback_s": (
         "pending",
