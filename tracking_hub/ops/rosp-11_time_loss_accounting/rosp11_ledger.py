@@ -33,10 +33,11 @@ from astropy.time import Time, TimeDelta
 
 # Bumped whenever a function signature or a returned column changes, so the notebook can refuse a module
 # that does not match it (on Times Square the module is fetched from GitHub, not read from the checkout).
-MODULE_API_VERSION = 9
+MODULE_API_VERSION = 10
 
 TAXONOMY_VERSION = (
-    "v1.0 (pending ROSP-24 sign-off; rule updates of 2026-11-16/17, rounds 3-6)"
+    "v1.0 (pending ROSP-24 sign-off; rule updates of 2026-11-16/17, rounds 3-6; "
+    "A2 / D3 visit-gap rule of ROSP-60, proposed 2026-12-18)"
 )
 
 GITHUB_REPO = "lsst/sp_notebooks"
@@ -54,7 +55,7 @@ MINUTE = 1.0 / 1440.0
 CATEGORIES = OrderedDict(
     [
         ("A1", "Science: survey open-shutter time"),
-        ("A2", "Science: overhead within the slew model"),
+        ("A2", "Science: visit-gap overhead"),
         ("A3", "Science: start-up within the allowance"),
         ("B1", "Scheduled: planned maintenance"),
         ("B2a", "Scheduled: on-sky engineering"),
@@ -66,7 +67,7 @@ CATEGORIES = OrderedDict(
         ("C5", "Weather: attributed from neighbouring observatories"),
         ("D1", "Fault: short (recovered within the night)"),
         ("D2", "Fault: long (whole night)"),
-        ("D3", "Fault: unreported (visit-gap excess)"),
+        ("D3", "Fault: unreported (stalled visit gap)"),
         ("D4", "Fault: unplanned downtime"),
         ("E", "Operational idle"),
         ("F", "Unattributed"),
@@ -346,10 +347,17 @@ class Rules:
     )
     # A recovery T539 after a weather closure: "C3" (default) or "D1".
     t539_after_weather: str = "C3"
-    gap_scatter_s: float = 10.0
+    # Visit gaps (ROSP-60, proposed 2026-12-18; provisional until it is accepted). The excess of a gap between two
+    # consecutive survey exposures is the gap minus the kinematic slew model with `slew_model_settle_s` of settle
+    # time. A same-band gap whose excess is above `gap_excess_ceiling_s` is stalled: the whole gap is D3. Every other
+    # gap is A2, whole (a filter-change gap up to its own ceiling). The ceiling is a fixed number, frozen with the baseline, never a percentile of the data.
+    slew_model_settle_s: float = 0.0
+    gap_excess_ceiling_s: float = 30.0
+    # Gaps with a filter change have their own ceiling: the model's filter-change time is too short (median excess
+    # 16 s, 95th percentile 53 s). None = a filter-change gap is never stalled.
+    gap_filter_change_ceiling_s: float | None = 60.0
+    # A gap with no model value (no pointing) is stalled when the gap itself is longer than this.
     gap_fallback_s: float = 60.0
-    d3_cap_s: float | None = None
-    d3_cap_quantile: float = 0.99
     activity_join_min: float = 10.0
     weather_regimes: tuple = WEATHER_REGIMES
     wind_regimes: tuple = WIND_REGIMES
@@ -446,13 +454,25 @@ RULE_NOTES = {
         "pending",
         "recovery alignment after a weather closure: C3 (default) or D1",
     ),
-    "gap_scatter_s": ("pending", "'slew model plus normal scatter' has no number yet"),
-    "gap_fallback_s": ("pending", "only where the slew model cannot be evaluated"),
-    "d3_cap_s": (
+    "slew_model_settle_s": (
         "pending",
-        "ROSP-23: Erik to set; None = d3_cap_quantile of non-fault gaps",
+        "ROSP-60 (proposed 2026-12-18): the kinematic model with no settle term, as the ROSP-10 notebook",
     ),
-    "d3_cap_quantile": ("pending", "ROSP-23 proposal: 99th percentile"),
+    "gap_excess_ceiling_s": (
+        "pending",
+        "ROSP-60 (proposed 2026-12-18): 30 s, from the sweep in visit_gap_cap_analysis_rosp-23 (sp_notebooks #44); "
+        "same-band gaps above it are D3 (whole gap), all other gaps A2; frozen with the baseline",
+    ),
+    "gap_filter_change_ceiling_s": (
+        "pending",
+        "ROSP-60 open item, not in the proposal of 2026-12-18: 60 s, just above the bulk of the filter-change "
+        "excess (95th percentile 53 s; 22 gaps above 60 s, 20 above 90 s on 20260629-20261217). None = always A2, "
+        "which leaves gaps of up to 50 min in A2",
+    ),
+    "gap_fallback_s": (
+        "pending",
+        "only where the slew model cannot be evaluated: the gap length above which it is D3",
+    ),
     "activity_join_min": ("pending", "how B2 activity is bridged between exposures"),
     "weather_regimes": (
         "decided",
@@ -2049,8 +2069,13 @@ def fetch_exposures(consdb_client, first_day_obs, last_day_obs, chunk_days=31):
     return exp.sort_values("obs_start_mjd").reset_index(drop=True)
 
 
-def add_slew_model(survey, efd_client):
-    """Model slew time *to* each survey exposure (rubin_nights.add_model_slew_times). Returns (survey, status)."""
+def add_slew_model(survey, efd_client, model_settle=0.0):
+    """Model slew time *to* each survey exposure (rubin_nights.add_model_slew_times). Returns (survey, status).
+
+    `model_settle` is the settle time added to the kinematic model (Rules.slew_model_settle_s). The default is none,
+    so the excess of a gap over the model holds everything the kinematics do not explain (ROSP-60); no dome crawl,
+    and the filter change is sequential with the slew, as in the ROSP-10 notebook.
+    """
     survey = survey.copy()
     survey["slew_model"] = np.nan
     if len(survey) == 0:
@@ -2074,14 +2099,21 @@ def add_slew_model(survey, efd_client):
         night["band"] = night.band.str[:1]
         try:
             modelled, _ = add_model_slew_times(
-                night.drop(columns=["slew_model"]), efd_client
+                night.drop(columns=["slew_model"]),
+                efd_client,
+                model_settle=model_settle,
+                dome_crawl=False,
+                slew_while_changing_filter=False,
             )
             night["slew_model"] = modelled["slew_model"].reindex(night.index).values
         except Exception as err:
             problems.append(f"{day_obs}: {type(err).__name__}")
         frames.append(night)
     out = pd.concat(frames).sort_values("obs_start_mjd")
-    status = f"rubin_nights add_model_slew_times: {int(out.slew_model.notna().sum())}/{len(out)} survey exposures modelled"
+    status = (
+        f"rubin_nights add_model_slew_times (settle {model_settle:g} s): "
+        f"{int(out.slew_model.notna().sum())}/{len(out)} survey exposures modelled"
+    )
     if problems:
         status += f"; failed on {len(problems)} night(s): {', '.join(problems[:5])}"
     return out, status
@@ -2100,10 +2132,11 @@ def _runs(starts, ends, join_days):
 def survey_sequence(exposures, rules):
     """Split exposures into the evidence the ledger needs.
 
-    Returns Intervals a1 (survey open shutter), a2_exp (other survey exposures), a2_gap (the allowed part of each
-    gap between consecutive survey exposures with nothing in between), activity (non-survey, non-alignment
-    exposures joined into B2 activity runs), alignment (T539 runs), the per-night first survey science start, and
-    the gap table (whose excess the ledger splits into D3 and E with the cap).
+    Returns Intervals a1 (survey open shutter), a2_exp (other survey exposures), activity (non-survey,
+    non-alignment exposures joined into B2 activity runs), alignment (T539 runs), the per-night first survey science
+    start, and the gap table: one row per gap between consecutive survey exposures with nothing in between, with
+    its length, its model slew time, its excess over the model and whether the band changed. The ledger splits the
+    gaps into A2 and D3 with the rules in force (split_gaps), so a rule variant needs no new sequence.
     """
     exp = exposures.copy()
     exp["survey"] = exp.science_program.isin(rules.survey_programs)
@@ -2113,7 +2146,7 @@ def survey_sequence(exposures, rules):
     other = exp[~exp.survey].sort_values("obs_start_mjd")
     eng = other[~other.alignment]
     align = other[other.alignment]
-    gap_allowed, gap_rows = [], []
+    gap_rows = []
     other_starts = other.obs_start_mjd.values
     for day_obs, night in survey.groupby("day_obs"):
         night = night.sort_values("obs_start_mjd")
@@ -2123,6 +2156,7 @@ def survey_sequence(exposures, rules):
             if "slew_model" in night
             else np.full(len(night), np.nan)
         )
+        band = night.band.str[:1].values
         for i in range(1, len(night)):
             g0, g1 = ends[i - 1], starts[i]
             if g1 <= g0:
@@ -2130,23 +2164,16 @@ def survey_sequence(exposures, rules):
             k = np.searchsorted(other_starts, g0, side="left")
             if k < len(other_starts) and other_starts[k] < g1:
                 continue
-            allowance_s = (
-                (model[i] + rules.gap_scatter_s)
-                if np.isfinite(model[i])
-                else rules.gap_fallback_s
-            )
-            cut = min(g0 + allowance_s / SECONDS_PER_DAY, g1)
-            gap_allowed.append((g0, cut))
+            gap_s = (g1 - g0) * SECONDS_PER_DAY
             gap_rows.append(
                 {
                     "day_obs": day_obs,
                     "g0": g0,
-                    "cut": cut,
                     "g1": g1,
-                    "gap_s": (g1 - g0) * SECONDS_PER_DAY,
+                    "gap_s": gap_s,
                     "model_s": model[i],
-                    "allowance_s": allowance_s,
-                    "excess_s": max(g1 - cut, 0.0) * SECONDS_PER_DAY,
+                    "excess_s": gap_s - model[i],  # NaN where there is no model value
+                    "band_change": bool(band[i] != band[i - 1]),
                 }
             )
     join = rules.activity_join_min / 1440.0
@@ -2156,7 +2183,6 @@ def survey_sequence(exposures, rules):
         "a2_exp": Intervals(
             survey[~survey.a1].obs_start_mjd, survey[~survey.a1].obs_end_mjd
         ),
-        "a2_gap": Intervals.from_pairs(gap_allowed),
         "activity": _runs(eng.obs_start_mjd.values, eng.obs_end_mjd.values, join),
         "alignment": _runs(align.obs_start_mjd.values, align.obs_end_mjd.values, join),
         "first_science": a1.groupby("day_obs").obs_start_mjd.min(),
@@ -2165,12 +2191,11 @@ def survey_sequence(exposures, rules):
             columns=[
                 "day_obs",
                 "g0",
-                "cut",
                 "g1",
                 "gap_s",
                 "model_s",
-                "allowance_s",
                 "excess_s",
+                "band_change",
             ],
         ),
         "exposures": exp,
@@ -2184,34 +2209,38 @@ def fault_state_intervals(intervals):
     return Intervals(f.start.values, f.end.values)
 
 
-def d3_cap_default(gaps, intervals, quantile=0.99):
-    """The `quantile` of the survey-to-survey gap lengths (s) that do not overlap a FAULT state (ROSP-23)."""
+def stalled_gaps(gaps, rules):
+    """Boolean array: the visit gaps that are stalled (ROSP-60, proposed 2026-12-18).
+
+    A same-band gap is stalled when its excess over the kinematic slew model is above `gap_excess_ceiling_s`. A gap
+    with a filter change is stalled above `gap_filter_change_ceiling_s` (None: never). A gap with no model
+    value is stalled when the gap itself is longer than `gap_fallback_s`.
+    """
     if len(gaps) == 0:
-        return np.nan
-    faults = fault_state_intervals(intervals)
-    clean = [
-        not faults.overlaps(g0, g1) for g0, g1 in zip(gaps.g0.values, gaps.g1.values)
-    ]
-    g = gaps.gap_s.values[np.array(clean, dtype=bool)]
-    return float(np.quantile(g, quantile)) if len(g) else np.nan
+        return np.zeros(0, dtype=bool)
+    excess = gaps.excess_s.values.astype(float)
+    has_model = np.isfinite(excess)
+    band_change = gaps.band_change.values.astype(bool)
+    with np.errstate(invalid="ignore"):
+        stalled = has_model & ~band_change & (excess > rules.gap_excess_ceiling_s)
+        if rules.gap_filter_change_ceiling_s is not None:
+            stalled |= (
+                has_model & band_change & (excess > rules.gap_filter_change_ceiling_s)
+            )
+        stalled |= ~has_model & (gaps.gap_s.values > rules.gap_fallback_s)
+    return stalled
 
 
-def split_gap_excess(gaps, intervals, activity, cap_s):
-    """D3 and E intervals from the gap excess: a gap longer than `cap_s` with no FAULT and no engineering inside is
-    E (ROSP-23 proposal); every other excess is D3. cap_s None or NaN means no cap."""
-    faults = fault_state_intervals(intervals)
-    d3, e = [], []
-    for g0, cut, g1, gs in zip(
-        gaps.g0.values, gaps.cut.values, gaps.g1.values, gaps.gap_s.values
-    ):
-        if g1 <= cut:
-            continue
-        long = cap_s is not None and np.isfinite(cap_s) and gs > cap_s
-        if long and not faults.overlaps(g0, g1) and not activity.overlaps(g0, g1):
-            e.append((cut, g1))
-        else:
-            d3.append((cut, g1))
-    return Intervals.from_pairs(d3), Intervals.from_pairs(e)
+def split_gaps(gaps, rules):
+    """A2 and D3 intervals from the visit gaps: a stalled gap (stalled_gaps) is D3, whole, from the end of one survey
+    exposure to the start of the next; every other gap is A2, whole. No part of a visit gap is E.
+    """
+    stalled = stalled_gaps(gaps, rules)
+    g0, g1 = gaps.g0.values, gaps.g1.values
+    return (
+        Intervals.from_pairs(list(zip(g0[~stalled], g1[~stalled]))),
+        Intervals.from_pairs(list(zip(g0[stalled], g1[stalled]))),
+    )
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -2219,9 +2248,7 @@ def split_gap_excess(gaps, intervals, activity, cap_s):
 # ---------------------------------------------------------------------------------------------------------------
 
 
-def build_ledger(
-    windows, intervals, runs, overrides, env, cam, wxm, seq, rules, d3_cap_s=None
-):
+def build_ledger(windows, intervals, runs, overrides, env, cam, wxm, seq, rules):
     """Assign every part of every observable night to one category.
 
     `overrides` is the prepared override table (prepare_overrides): its `state` rows replace the recorded state, and
@@ -2232,8 +2259,7 @@ def build_ledger(
     """
     attribution = attribution_rows(overrides)
     overrides = state_rows(overrides)
-    gaps = seq["gaps"]
-    d3_iv, e_gap_iv = split_gap_excess(gaps, intervals, seq["activity"], d3_cap_s)
+    a2_gap_iv, d3_iv = split_gaps(seq["gaps"], rules)
 
     # 1. Elementary segments: every evidence boundary inside a night.
     edges = [
@@ -2242,9 +2268,9 @@ def build_ledger(
         intervals.start.values,
         intervals.end.values,
     ]
-    for key in ("a1", "a2_exp", "a2_gap", "activity", "alignment"):
+    for key in ("a1", "a2_exp", "activity", "alignment"):
         edges.append(seq[key].edges())
-    edges += [d3_iv.edges(), e_gap_iv.edges()]
+    edges += [a2_gap_iv.edges(), d3_iv.edges()]
     if len(env):
         edges += [env.t.values, env.t.values + MINUTE]
     if cam is not None and len(cam):
@@ -2362,9 +2388,8 @@ def build_ledger(
     weather_data = wx_known | cam_known
 
     a1 = seq["a1"].contains(mid)
-    a2 = seq["a2_exp"].contains(mid) | seq["a2_gap"].contains(mid)
+    a2 = seq["a2_exp"].contains(mid) | a2_gap_iv.contains(mid)
     d3 = d3_iv.contains(mid)
-    e_gap = e_gap_iv.contains(mid)
     activity = seq["activity"].contains(mid)
     alignment_run = seq["alignment"].index_of(mid)
     alignment = alignment_run >= 0
@@ -2404,7 +2429,7 @@ def build_ledger(
         dome_closed & good & ~activity & ~alignment & ~survey_active & ~on_override
     )
     applies["D3"] = d3
-    applies["E"] = (((st_I | st_O) & ~survey_active) | e_gap) & ~on_override
+    applies["E"] = (st_I | st_O) & ~survey_active & ~on_override
     applies["A1"] = a1
     applies["A2"] = a2
 
@@ -2423,7 +2448,7 @@ def build_ledger(
         (applies["D1"], "D1", "FAULT state"),
         (applies["D4_state"], "D4", "DOWNTIME state"),
         (applies["D4_closed"], "D4", "closed dome, good conditions, nothing running"),
-        (applies["D3"], "D3", "visit-gap excess"),
+        (applies["D3"], "D3", "stalled visit gap"),
         (applies["E"], "E", ""),
         (applies["A1"], "A1", ""),
         (applies["A2"], "A2", ""),
@@ -2449,7 +2474,6 @@ def build_ledger(
         f"{e or 'measured'} (inside override {o})" if on else e
         for o, on, e in zip(ov_cat[sel], on_override[sel], c_ev[sel])
     ]
-    detail[(category == "E") & e_gap] = "visit gap beyond the D3 cap"
     f = category == "F"
     detail[f & st_U] = "F1 UNKNOWN state"
     detail[f & ~fresh & ~on_override] = "no fresh state"
@@ -2504,7 +2528,7 @@ def build_ledger(
     seg = _apply_alignment_recovery(seg, rules)
     seg = apply_attribution_rows(seg, runs, attribution)
     seg["provisional"] = seg.provisional & (seg.category == "C3")
-    seg.attrs["d3_cap_s"] = d3_cap_s
+    seg.attrs["gap_excess_ceiling_s"] = rules.gap_excess_ceiling_s
     return seg
 
 
@@ -3488,10 +3512,9 @@ def precedence_checks(seg):
         seg.survey_active & (seg.status >= 0) & ((seg.status & 8) > 0),
     )
     add(
-        "Idle time inside visit gaps below the D3 cap (D3)",
-        seg.applies_E & (seg.category == "D3"),
+        "Stalled visit gaps charged to another category (weather or a fault state)",
+        seg.applies_D3 & (seg.category != "D3"),
     )
-    add("Visit gaps beyond the D3 cap (E)", seg.detail == "visit gap beyond the D3 cap")
     add(
         "Measured weather inside override D4 / C5 windows (now C)",
         seg.on_override
@@ -3713,13 +3736,14 @@ def what_if_table(inputs, base, corrections):
 
 
 def sensitivity(inputs, variants, windows):
-    """Category hours for rule variants: variants = {label: (rules, d3_cap_s)} or {label: (rules, d3_cap_s, cam, wxm)}."""
+    """Category hours for rule variants: variants = {label: rules} or {label: (rules, cam, wxm)}."""
     out = {}
     for label, v in variants.items():
         args = dict(inputs)
-        args["rules"], args["d3_cap_s"] = v[0], v[1]
-        if len(v) > 2:
-            args["cam"], args["wxm"] = v[2], v[3]
+        if isinstance(v, Rules):
+            args["rules"] = v
+        else:
+            args["rules"], args["cam"], args["wxm"] = v
         out[label] = per_night_table(build_ledger(**args), windows)[
             CATEGORY_ORDER
         ].sum()
