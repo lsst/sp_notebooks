@@ -1,5 +1,15 @@
 title: 'ROSP-12: Fault rate, MTTR and top fault categories'
-description: Fault rate, MTTR and top fault categories. PTH Tier 1 metric — stub, not yet implemented.
+description: >
+  Fault rate, mean time to repair and the top fault categories, from the faults in the ROSP-11 time-loss ledger
+  (same module rosp11_ledger.py, override file and inputs, so the two metrics cannot disagree). A fault episode is
+  an unbroken FAULT stretch of the Scheduler observatory state, joined with the next when it is the same CSC with
+  no survey science visit between them; D2 is a whole-night fault, anything else D1 (ROSP-49). Reports the fault
+  rate as charged episodes per 100 h of exposed time (observable night minus planned maintenance, weather and
+  unplanned downtime), MTTR of the D1 episodes (censored at night end) and D2 lengths in nights, the ROSP-24
+  attribution groups ranked by integrated time cost (D1 + D2 + D4 ledger hours) and by count, the same by primary
+  CSC, the weekly trend, and the ROSP-25 attribution-quality line. Episodes on override nights are listed apart.
+  PTH Tier 1 metric, method rosp-12-v1.0 draft: denominator and MTTR statistics not yet in the Decision Log,
+  Objective not set (ROSP-35), OFFLINE-as-FAULT attribution pending owner approval (ROSP-62).
 authors:
   - name: Brian Stalder
 tags:
@@ -8,7 +18,7 @@ tags:
   - rosp-12
   - category-1
   - layer-3
-  - stub
+  - draft
 parameters:
   start_dayobs:
     type: integer
@@ -16,5 +26,13 @@ parameters:
     default: 20260629
   end_dayobs:
     type: integer
-    description: Last dayObs (inclusive)
+    description: Last dayObs (inclusive); nights that have not started are skipped
     default: 20261231
+  verbose:
+    type: boolean
+    description: Show the detail tables (every episode, the FAULT stretches on override nights)
+    default: false
+  ledger_ref:
+    type: string
+    description: Branch, tag or commit of rosp11_ledger.py to fetch when the module is not in a checkout (Times Square); ROSP11_LEDGER_REF overrides it in scripted runs
+    default: main
