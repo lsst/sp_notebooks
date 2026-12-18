@@ -327,12 +327,14 @@ class Rules:
     taxonomy_version: str = TAXONOMY_VERSION
     twilight_alt: float = -12.0
     survey_programs: tuple = (
+        "BLOCK-365",
         "BLOCK-407",
         "BLOCK-408",
         "BLOCK-416",
         "BLOCK-417",
         "BLOCK-419",
         "BLOCK-421",
+        "BLOCK-430",
     )
     a1_img_types: tuple = ("science",)
     # BLOCK-T539 (initial alignment): start-up when it is the first of the night, before the first science visit;
@@ -426,7 +428,10 @@ RULE_NOTES = {
         "ROSP-24 v1.0 + Decision Log v32/v33 rule updates (2026-11-16/17)",
     ),
     "twilight_alt": ("decided", "Q1, ROSP-22"),
-    "survey_programs": ("parameter", "Early Operations science blocks, as ROSP-2"),
+    "survey_programs": (
+        "parameter",
+        "Early Operations science blocks, the same list as ROSP-10 (BLOCK-430 added, sp_notebooks #45)",
+    ),
     "a1_img_types": ("parameter", "acq/cwfs inside a survey block count as A2"),
     "alignment_programs": (
         "decided",
