@@ -2039,12 +2039,20 @@ EXPOSURE_COLUMNS = (
 )
 
 
-def fetch_exposures(consdb_client, first_day_obs, last_day_obs, chunk_days=31):
-    """All LSSTCam exposures (science, engineering and calibrations), chunked by month."""
+def fetch_exposures(
+    consdb_client, first_day_obs, last_day_obs, chunk_days=31, retries=2
+):
+    """All LSSTCam exposures (science, engineering and calibrations), chunked by month. An empty chunk is queried
+    again up to `retries` times."""
     frames = []
     for lo, hi in day_obs_chunks(first_day_obs, last_day_obs, chunk_days):
         sql = f"SELECT {', '.join(EXPOSURE_COLUMNS)} FROM cdb_lsstcam.exposure WHERE day_obs >= {lo} AND day_obs <= {hi}"
-        df = consdb_client.query(sql)
+        # The client logs a failed request (e.g. HTTP 500) and returns an empty frame, which looks the same as a
+        # month with no exposures and would drop the month without a message. Ask again before believing it.
+        for _attempt in range(retries + 1):
+            df = consdb_client.query(sql)
+            if len(df):
+                break
         if len(df) and not set(EXPOSURE_COLUMNS).issubset(df.columns):
             raise RuntimeError(
                 f"ConsDB returned an unexpected schema for {lo}-{hi}; refusing partial results"
