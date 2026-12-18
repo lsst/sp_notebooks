@@ -1,0 +1,29 @@
+title: 'ROSP-11 ledger review: sensitivity, pending corrections, shadow record and checks'
+description: >-
+  Diagnostic supporting ROSP-11: the same time-loss ledger as the official notebook (same module, override file and
+  inputs), with the sections the review needs and the metric page does not - the ledger's sensitivity to the rules
+  still pending (ROSP-24), the pending attribution corrections as a what-if with the ROSP-25 attribution-quality line
+  (ROSP-58), the shadow record (never added to the totals) and the checks for review. Not an official metric page.
+authors:
+  - name: Brian Stalder
+tags:
+  - pth
+  - diagnostic
+  - category-1
+parameters:
+  start_dayobs:
+    type: integer
+    description: First dayObs (inclusive)
+    default: 20260629
+  end_dayobs:
+    type: integer
+    description: Last dayObs (inclusive); nights that have not started are skipped
+    default: 20261231
+  verbose:
+    type: boolean
+    description: Show the detail tables (the shadow record by night)
+    default: false
+  ledger_ref:
+    type: string
+    description: Branch, tag or commit of rosp11_ledger.py to fetch when the module is not beside the notebook (Times Square); ROSP11_LEDGER_REF overrides it in scripted runs
+    default: main

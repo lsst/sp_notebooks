@@ -62,6 +62,11 @@ Diagnostic notebooks may sit beside an official one, tagged `diagnostic` instead
 `rosp-NN`. [`fault_downtime.ipynb`](tracking_hub/ops/rosp-11_time_loss_accounting/fault_downtime.ipynb)
 in the ROSP-11 folder is the per-night lost-time partition and fault-statistics analysis
 that both ROSP-11 and ROSP-12 depend on.
+[`rosp-11_ledger_review.ipynb`](tracking_hub/ops/rosp-11_time_loss_accounting/rosp-11_ledger_review.ipynb)
+(tagged `diagnostic`) builds the same ledger as the official ROSP-11 notebook and holds the
+review sections moved out of it: the sensitivity to the rules still pending, the pending
+attribution corrections as a what-if with the ROSP-25 line, the shadow record and the
+checks for review.
 Beside it, `weather_downtime_analysis.ipynb` (weather vs. hardware attribution of lost
 nights, and the consistency of the recorded `WEATHER` state) and `allsky_cloud_analysis.ipynb`
 (the all-sky camera cloud record it uses, validated against LSSTCam and DREAM) are
