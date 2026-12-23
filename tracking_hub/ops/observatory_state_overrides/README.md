@@ -95,7 +95,7 @@ The `WEATHER` categories are different evidence behind the same state:
   has no data, SOAR decides, i.e. a night where SOAR reports >50% weather loss is C5 whether or not Blanco was open
   (20260908, 20260909, 20260911).
 
-## Current contents (123 rows, 20260630 to 20261201)
+## Current contents (124 rows, 20260630 to 20261222)
 
 ### Before ROSP-58: 103 whole-night `state` rows, 20260715 to 20261025
 
@@ -129,6 +129,24 @@ The candidate rows are Brian Stalder's, from the ROSP-11 run at 901b456 (allskyc
 The ROSP-58 rows are from the first nightly corrections after the return to sky. From 26 October 2026 on the state is
 recorded correctly on the summit except where a row here says otherwise; a departure from a recorded state needs a
 row with its evidence. The record itself is corrected through OBS-2062.
+
+### Added by ROSP-65 (2026-12-23): 20261222 (TMA could not home the axes)
+
+One `state` row, 2026-12-23T05:51:52 to 08:38:01 UTC (the end of the observable night): `FAULT`, `D2`, Telescope mount
+and structure. The TMA could not home its axes (encoder head referencing timeout, FRACAS-492) and the fault was still
+open at the end of the night. At 05:51:52 UTC the recorded state was changed from `FAULT` to `IDLE` (operator note: not
+`DOWNTIME`, which needs project-management approval), which hid the fault for the rest of the night. There was no
+science visit all night, so with the row the night is a whole-night fault: `D2` 5.96 h, and the 1.91 h of thick cloud
+measured by the allskycam stays `C2` (ROSP-11 at 5a3975a; without the row: `D1` 4.59 h, `D4` 1.36 h, `E` 0.01 h).
+
+Known limits of the row. The fault is MTMount, but the automatic primary CSC of the recorded `FAULT` stretch stays
+MTRotator (from the sticky "were in FAULT" clause of the 22:01 to 00:01 UTC daytime faults); the group is the same. The
+ROSP-12 episode still ends at 05:51 UTC, uncensored, with a length of one night: a `D1` / `D2` `state` row with no
+recorded `FAULT` under it adds no fault stretch in the ROSP-11 reader, so rows like this on later `IDLE` nights would
+not extend the episode until the reader counts them.
+
+This row (ROSP-65) is a method change for ROSP-9 and ROSP-11 (series break at 20261222) and is not yet in the Method
+change history or the Decision Log.
 
 Any change to this file is a method change for ROSP-9 and ROSP-11 and a series break: record it in the Method change
 history and the Decision Log.
