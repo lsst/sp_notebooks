@@ -356,7 +356,8 @@ class Rules:
     # Gaps with a filter change: None = never stalled, always A2. The model's filter-change time is too short for
     # the same-band ceiling; a ceiling for them is deferred to ROSP-64.
     gap_filter_change_ceiling_s: float | None = None
-    # A gap with no model value (no pointing) is stalled when the gap itself is longer than this.
+    # A gap with no model value (no pointing) is stalled when the gap itself is longer than this (a filter-change
+    # gap only if it has a ceiling).
     gap_fallback_s: float = 60.0
     activity_join_min: float = 10.0
     weather_regimes: tuple = WEATHER_REGIMES
@@ -2041,20 +2042,23 @@ EXPOSURE_COLUMNS = (
 def fetch_exposures(
     consdb_client, first_day_obs, last_day_obs, chunk_days=31, retries=2
 ):
-    """All LSSTCam exposures (science, engineering and calibrations), chunked by month. An empty chunk is queried
-    again up to `retries` times."""
+    """All LSSTCam exposures (science, engineering and calibrations), chunked by month.
+
+    The client logs a failed request (e.g. HTTP 500) and returns an empty frame with no columns; a month with no
+    exposures comes back empty with the selected columns. A failed chunk is queried again up to `retries` times
+    and raises if it still fails, so a month is never dropped without a message.
+    """
     frames = []
     for lo, hi in day_obs_chunks(first_day_obs, last_day_obs, chunk_days):
         sql = f"SELECT {', '.join(EXPOSURE_COLUMNS)} FROM cdb_lsstcam.exposure WHERE day_obs >= {lo} AND day_obs <= {hi}"
-        # The client logs a failed request (e.g. HTTP 500) and returns an empty frame, which looks the same as a
-        # month with no exposures and would drop the month without a message. Ask again before believing it.
         for _attempt in range(retries + 1):
             df = consdb_client.query(sql)
-            if len(df):
+            if set(EXPOSURE_COLUMNS).issubset(df.columns):
                 break
-        if len(df) and not set(EXPOSURE_COLUMNS).issubset(df.columns):
+        else:
             raise RuntimeError(
-                f"ConsDB returned an unexpected schema for {lo}-{hi}; refusing partial results"
+                f"ConsDB did not return the exposure columns for {lo}-{hi} in {retries + 1} attempts "
+                f"(a failed request, or an unexpected schema: {list(df.columns)}); refusing partial results"
             )
         if len(df):
             frames.append(df)
@@ -2221,7 +2225,8 @@ def stalled_gaps(gaps, rules):
 
     A same-band gap is stalled when its excess over the kinematic slew model is above `gap_excess_ceiling_s`. A gap
     with a filter change is stalled above `gap_filter_change_ceiling_s` (None: never). A gap with no model
-    value is stalled when the gap itself is longer than `gap_fallback_s`.
+    value is stalled when the gap itself is longer than `gap_fallback_s`, unless it is a filter-change gap with no
+    ceiling.
     """
     if len(gaps) == 0:
         return np.zeros(0, dtype=bool)
@@ -2234,7 +2239,10 @@ def stalled_gaps(gaps, rules):
             stalled |= (
                 has_model & band_change & (excess > rules.gap_filter_change_ceiling_s)
             )
-        stalled |= ~has_model & (gaps.gap_s.values > rules.gap_fallback_s)
+        # No model value: the gap length decides, for the same gaps the ceilings apply to (a filter-change gap is
+        # exempt while it has no ceiling).
+        eligible = ~band_change | (rules.gap_filter_change_ceiling_s is not None)
+        stalled |= ~has_model & eligible & (gaps.gap_s.values > rules.gap_fallback_s)
     return stalled
 
 
