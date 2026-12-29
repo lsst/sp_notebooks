@@ -87,7 +87,9 @@ Do not read `DOWNTIME|WEATHER` with `planned_downtime = FALSE` as downtime: the 
 
 The `WEATHER` categories are different evidence behind the same state:
 
-- **C1**: catastrophe/weather downtime, from the ROSP-42 table.
+- **C1**: catastrophe/weather downtime, from the ROSP-42 table; also a closure for conditions on the operators'
+  observation (night report, narrative log), where the row confirms a recorded `WEATHER` state (20261026, 20261208,
+  20261217).
 - **C2**: thick cloud where the regime does not close for cloud.
 - **C4**: CFOps summit-access road closure.
 - **C5**: weather loss at the neighbouring observatories. Rubin is marked lost when all three observatories (Gemini,
@@ -95,7 +97,7 @@ The `WEATHER` categories are different evidence behind the same state:
   has no data, SOAR decides, i.e. a night where SOAR reports >50% weather loss is C5 whether or not Blanco was open
   (20260908, 20260909, 20260911).
 
-## Current contents (124 rows, 20260630 to 20261222)
+## Current contents (127 rows, 20260630 to 20261222)
 
 ### Before ROSP-58: 103 whole-night `state` rows, 20260715 to 20261025
 
@@ -147,6 +149,29 @@ not extend the episode until the reader counts them.
 
 This row (ROSP-65) is a method change for ROSP-9 and ROSP-11 (series break at 20261222) and is not yet in the Method
 change history or the Decision Log.
+
+### Added by ROSP-65 (2026-12-29): operations-observation `WEATHER` rows, 20261026, 20261208, 20261217
+
+Three `state` rows, `WEATHER`, `C1`, no group. Each confirms a `WEATHER` state that the operators recorded on their
+own observation of the conditions, on nights where the measured weather (tower, allskycam) supports only part of the
+window. The evidence is the night report and the narrative log:
+
+| `day_obs` | Window (UTC) | Hours | Operations observation | Measured weather inside the window |
+|---|---|---|---|---|
+| 20261026 | 2026-10-27T01:17:39 to the end of the night | 7.67 | No on-sky observing after precipitation during the day; dome closed, PTC run in the dome | 2.64 h (humidity from 04:49 UTC and the wait after it); allskycam clear |
+| 20261208 | Start of the night to 2026-12-09T05:24:50 | 4.80 | Overcast, thick low cloud; dome closed, in-dome flats until it cleared | 3.14 h of thick cloud (allskycam above 1 mag); the rest reads 0.5 to 1.0 mag or clearing |
+| 20261217 | 2026-12-18T01:44:02 to 03:48:00 (dome re-opened) | 2.07 | Initial alignment failed in thick cloud; dome closed, in-dome calibrations until the sky cleared | 1.29 h of thick cloud; the rest reads 0.5 to 1.0 mag |
+
+The rows do not change the ledger today: the windows are already C from the recorded `WEATHER` state (ROSP-11 on main
+at f53781a with these rows: no night changes by 0.01 h in any category). They are there so that the weather attribution rests on
+named evidence and does not depend on the recorded state. If the `WEATHER` state stops counting as C evidence (the
+ROSP-63 proposal), the rows keep 7.46 h in C that would otherwise move to B2b (6.36 h) and D4 (1.09 h).
+
+Known limits of the rows. A `C1` row is C for the whole window, whatever ran inside it, so each window stops where
+on-sky observing resumed: on 20261217 the recorded `WEATHER` flag stays on to 07:36:34 UTC with the dome open and
+BLOCK-430 visits running, and that part is left to the recorded state and measurement. On 20261026 the row starts with
+the recorded `WEATHER` flag; the first 1.18 h of the night are recorded `DOWNTIME` and stay `D4`. The `C1` label is
+"closed by conditions"; with the recorded state the ledger splits the same hours into `C1`, `C2` and `C3`.
 
 Any change to this file is a method change for ROSP-9 and ROSP-11 and a series break: record it in the Method change
 history and the Decision Log.
