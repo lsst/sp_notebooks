@@ -37,7 +37,7 @@ MODULE_API_VERSION = 10
 
 TAXONOMY_VERSION = (
     "v1.0 (pending ROSP-24 sign-off; rule updates of 2026-11-16/17, rounds 3-6; "
-    "A2 / D3 visit-gap rule of ROSP-60, proposed 2026-12-18)"
+    "A2 / D3 visit-gap rule of ROSP-60, approved 2026-12-28)"
 )
 
 GITHUB_REPO = "lsst/sp_notebooks"
@@ -347,7 +347,7 @@ class Rules:
     )
     # A recovery T539 after a weather closure: "C3" (default) or "D1".
     t539_after_weather: str = "C3"
-    # Visit gaps (ROSP-60, proposed 2026-12-18; provisional until it is accepted). The excess of a gap between two
+    # Visit gaps (ROSP-60, Method Approved 2026-12-28). The excess of a gap between two
     # consecutive survey exposures is the gap minus the kinematic slew model with `slew_model_settle_s` of settle
     # time. A same-band gap whose excess is above `gap_excess_ceiling_s` is stalled: the whole gap is D3. Every other
     # gap is A2, whole, including every filter-change gap (ROSP-64). The ceiling is a fixed number, frozen with the baseline, never a percentile of the data.
@@ -455,12 +455,12 @@ RULE_NOTES = {
         "recovery alignment after a weather closure: C3 (default) or D1",
     ),
     "slew_model_settle_s": (
-        "pending",
-        "ROSP-60 (proposed 2026-12-18): the kinematic model with no settle term, as the ROSP-10 notebook",
+        "decided",
+        "ROSP-60 (Method Approved 2026-12-28): the kinematic model with no settle term, as the ROSP-10 notebook",
     ),
     "gap_excess_ceiling_s": (
-        "pending",
-        "ROSP-60 (proposed 2026-12-18): 30 s, from the sweep in visit_gap_cap_analysis_rosp-23 (sp_notebooks #44); "
+        "decided",
+        "ROSP-60 (Method Approved 2026-12-28): 30 s, from the sweep in visit_gap_cap_analysis_rosp-23 (sp_notebooks #44); "
         "same-band gaps above it are D3 (whole gap), all other gaps A2; frozen with the baseline",
     ),
     "gap_filter_change_ceiling_s": (
@@ -2217,7 +2217,7 @@ def fault_state_intervals(intervals):
 
 
 def stalled_gaps(gaps, rules):
-    """Boolean array: the visit gaps that are stalled (ROSP-60, proposed 2026-12-18).
+    """Boolean array: the visit gaps that are stalled (ROSP-60, approved 2026-12-28).
 
     A same-band gap is stalled when its excess over the kinematic slew model is above `gap_excess_ceiling_s`. A gap
     with a filter change is stalled above `gap_filter_change_ceiling_s` (None: never). A gap with no model
