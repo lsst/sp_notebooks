@@ -67,7 +67,8 @@ ROSP-11 is the trial case: its official notebook keeps its helper functions in
 checkout, so the notebook imports the file when it sits beside it and otherwise fetches it
 from GitHub at the ref given by its `ledger_ref` parameter (default `main`), and it records
 the file's git blob SHA and the ref in its provenance box. Its companion
-diagnostic notebook `rosp-11_ledger_review.ipynb` loads it the same way. The official
-ROSP-12 notebook reports the faults in the same ledger, so it loads the same file (from
-the ROSP-11 folder in a checkout, otherwise from GitHub at its `ledger_ref`) and records
-the same blob SHA; no other notebook imports it.
+diagnostic notebook `rosp-11_ledger_review.ipynb` loads it the same way. Two other official
+notebooks load the same file (from the ROSP-11 folder in a checkout, otherwise from GitHub
+at their `ledger_ref`) and record the same blob SHA: ROSP-10, which takes the denominator of
+the open-shutter fraction from the ledger, and ROSP-12, which reports the faults in it. No
+other notebook imports it.
