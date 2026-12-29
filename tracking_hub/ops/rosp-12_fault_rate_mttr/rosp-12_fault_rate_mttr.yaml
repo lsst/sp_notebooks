@@ -4,13 +4,13 @@ description: >
   (same module rosp11_ledger.py, override file and inputs, so the two metrics cannot disagree). A fault episode is
   an unbroken FAULT stretch of the Scheduler observatory state, joined with the next when it is the same CSC with
   no survey science visit between them; D2 is a whole-night fault, anything else D1 (ROSP-49). Reports the fault
-  rate as charged D1 + D2 episodes per 100 h of operating time (A + B2a + B2b + E), the fault time fraction
+  rate as charged D1 + D2 episodes per 100 h of operating time (A + B2a + B2b + D3 + E), the fault time fraction
   (D1 + D2 + D4) / (observable night minus B1 and C; with and without D4), MTTR of the D1 episodes (censored at
   night end) and D2 lengths in nights, the ROSP-24
   attribution groups ranked by integrated time cost (D1 + D2 + D4 ledger hours) and by count, the same by primary
   CSC, the weekly trend, and the ROSP-25 attribution-quality line. Episodes on override nights are listed apart.
-  PTH Tier 1 metric, method rosp-12-v1.0 draft: denominators set by the steward on ROSP-12 (2026-12-29; owner approval and the
-  Decision Log row to come), MTTR rule from ROSP-49, Objective not set (ROSP-35), OFFLINE-as-FAULT attribution pending owner approval (ROSP-62).
+  PTH Tier 1 metric, method rosp-12-v1.0 draft: denominators set by the steward on ROSP-12 (Decision Log, 2026-12-29; owner approval
+  to come), MTTR rule from ROSP-49, Objective not set (ROSP-35), OFFLINE-as-FAULT attribution pending owner approval (ROSP-62).
 authors:
   - name: Brian Stalder
 tags:
