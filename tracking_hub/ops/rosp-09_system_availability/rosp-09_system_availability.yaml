@@ -1,11 +1,13 @@
 title: 'ROSP-9: System availability / uptime'
 description: >
-  System availability / uptime. PTH Tier 1 metric, method v1.0. Availability is the fraction of the
+  System availability / uptime. PTH Tier 1 metric, method v1.1. Availability is the fraction of the
   observable night (Sun -12 to -12 deg) not lost to weather during which the observatory was not in FAULT or
   DOWNTIME (EFD observatory state, corrected by the shared observatory_state_overrides.csv, for whole nights or
-  windows inside a night), compared with the
-  90% target. Planned and unplanned downtime are reported separately where the overrides apply (partial resolution
-  of ROSP-28); subsystem attribution is pending (ROSP-24, ROSP-11).
+  windows inside a night), compared with the 90% target. Weather is category C (measured weather) of the ROSP-11
+  time-loss ledger since v1.1 (ROSP-66), plus the weather override rows, not the recorded WEATHER state.
+  Planned and unplanned downtime are reported separately where the overrides apply (partial resolution of
+  ROSP-28); subsystem attribution is in ROSP-11. Without the allskycam index (Times Square) measured cloud is missing
+  from the weather: reported numbers come from USDF runs.
 authors:
   - name: Erik Dennihy
 tags:
@@ -23,3 +25,7 @@ parameters:
     type: integer
     description: Last dayObs (inclusive); nights that have not happened yet are skipped
     default: 20261231
+  ledger_ref:
+    type: string
+    description: Branch, tag or commit of rosp11_ledger.py to fetch when the module is not beside the notebook (Times Square); ROSP11_LEDGER_REF overrides it in scripted runs
+    default: main
