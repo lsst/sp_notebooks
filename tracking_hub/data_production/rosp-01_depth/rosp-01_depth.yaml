@@ -1,5 +1,5 @@
-title: 'ROSP-1: Single-visit and coadded depth by band'
-description: Single-visit and coadded depth by band. PTH Tier 1 metric — stub, not yet implemented.
+title: 'ROSP-1: Single-visit depth by band'
+description: Single-visit depth by band.
 authors:
   - name: Colin Slater
 tags:
@@ -10,11 +10,11 @@ tags:
   - layer-1
   - stub
 parameters:
-  start_dayobs:
+  day_obs_start:
     type: integer
     description: First dayObs (inclusive)
     default: 20260629
-  end_dayobs:
+  day_obs_end:
     type: integer
     description: Last dayObs (inclusive)
     default: 20261231
