@@ -38,7 +38,7 @@ MODULE_API_VERSION = 10
 TAXONOMY_VERSION = (
     "v1.0 (pending ROSP-24 sign-off; rule updates of 2026-11-16/17, rounds 3-6; "
     "A2 / D3 visit-gap rule of ROSP-60, approved 2026-12-28; "
-    "WEATHER state not category C evidence, ROSP-63, proposed 2026-12-29)"
+    "WEATHER state not category C evidence, ROSP-67, decided 2026-12-29)"
 )
 
 GITHUB_REPO = "lsst/sp_notebooks"
@@ -390,7 +390,7 @@ class Rules:
     # An in-use CSC that goes OFFLINE during the night and is still OFFLINE when a fault run starts counts as having
     # entered FAULT at that moment, for the primary CSC only (the D hours still come from the FAULT state). ROSP-62.
     offline_as_fault_onset: bool = True
-    # The hand-set Scheduler WEATHER state as category C evidence. False (ROSP-63, proposed 2026-12-29): only measured
+    # The hand-set Scheduler WEATHER state as category C evidence. False (ROSP-67, decided 2026-12-29): only measured
     # weather decides (weather tower, rain gauge, dome shutter, dew point, allskycam) and the override rows; an
     # operators' closure that measurement does not show needs a C1 `state` row with its evidence. The recorded state
     # stays in the `status` column and in the shadow record. True is taxonomy v1.0 as first written.
@@ -536,7 +536,7 @@ RULE_NOTES = {
     ),
     "weather_state_as_evidence": (
         "pending",
-        "ROSP-63 (proposed 2026-12-29): the hand-set WEATHER state is not C evidence, measured weather and the "
+        "ROSP-67 (decided 2026-12-29): the hand-set WEATHER state is not C evidence, measured weather and the "
         "override rows decide; True is taxonomy v1.0 as first written (sensitivity table of rosp-11_ledger_review)",
     ),
     "fault_onset_tolerance_s": (
@@ -2351,7 +2351,7 @@ def build_ledger(windows, intervals, runs, overrides, env, cam, wxm, seq, rules)
     st_W, st_F, st_D, st_I, st_O = (
         bit(k) for k in ("WEATHER", "FAULT", "DOWNTIME", "IDLE", "OPERATIONAL")
     )
-    # The recorded WEATHER state, and the state as category C evidence (ROSP-63: not used by default).
+    # The recorded WEATHER state, and the state as category C evidence (ROSP-67: not used by default).
     st_W_recorded = st_W
     if not rules.weather_state_as_evidence:
         st_W = np.zeros(n, dtype=bool)
