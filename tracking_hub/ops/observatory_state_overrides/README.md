@@ -162,10 +162,11 @@ window. The evidence is the night report and the narrative log:
 | 20261208 | Start of the night to 2026-12-09T05:24:50 | 4.80 | Overcast, thick low cloud; dome closed, in-dome flats until it cleared | 3.14 h of thick cloud (allskycam above 1 mag); the rest reads 0.5 to 1.0 mag or clearing |
 | 20261217 | 2026-12-18T01:44:02 to 03:48:00 (dome re-opened) | 2.07 | Initial alignment failed in thick cloud; dome closed, in-dome calibrations until the sky cleared | 1.29 h of thick cloud; the rest reads 0.5 to 1.0 mag |
 
-The rows do not change the ledger today: the windows are already C from the recorded `WEATHER` state (ROSP-11 on main
-at f53781a with these rows: no night changes by 0.01 h in any category). They are there so that the weather attribution rests on
-named evidence and does not depend on the recorded state. If the `WEATHER` state stops counting as C evidence (the
-ROSP-63 proposal), the rows keep 7.46 h in C that would otherwise move to B2b (6.36 h) and D4 (1.09 h).
+The rows are there so that the weather attribution rests on named evidence and does not depend on the recorded
+state. While the recorded `WEATHER` state counted as C evidence they changed nothing: the windows were already C
+(ROSP-11 on main at f53781a with these rows: no night changes by 0.01 h in any category). Since ROSP-67 (decided
+2026-12-29; trace in ROSP-63, complete) the `WEATHER` state is not C evidence, and the rows keep 7.46 h in C that
+would otherwise move to B2b (6.36 h) and D4 (1.09 h).
 
 Known limits of the rows. A `C1` row is C for the whole window, whatever ran inside it, so each window stops where
 on-sky observing resumed: on 20261217 the recorded `WEATHER` flag stays on to 07:36:34 UTC with the dome open and

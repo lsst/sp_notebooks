@@ -37,7 +37,8 @@ MODULE_API_VERSION = 10
 
 TAXONOMY_VERSION = (
     "v1.0 (pending ROSP-24 sign-off; rule updates of 2026-11-16/17, rounds 3-6; "
-    "A2 / D3 visit-gap rule of ROSP-60, approved 2026-12-28)"
+    "A2 / D3 visit-gap rule of ROSP-60, approved 2026-12-28; "
+    "WEATHER state not category C evidence, ROSP-67, decided 2026-12-29)"
 )
 
 GITHUB_REPO = "lsst/sp_notebooks"
@@ -389,6 +390,11 @@ class Rules:
     # An in-use CSC that goes OFFLINE during the night and is still OFFLINE when a fault run starts counts as having
     # entered FAULT at that moment, for the primary CSC only (the D hours still come from the FAULT state). ROSP-62.
     offline_as_fault_onset: bool = True
+    # The hand-set Scheduler WEATHER state as category C evidence. False (ROSP-67, decided 2026-12-29): only measured
+    # weather decides (weather tower, rain gauge, dome shutter, dew point, allskycam) and the override rows; an
+    # operators' closure that measurement does not show needs a C1 `state` row with its evidence. The recorded state
+    # stays in the `status` column and in the shadow record. True is taxonomy v1.0 as first written.
+    weather_state_as_evidence: bool = False
     # Narrative-log window for a hand-set FAULT: from this long before the FAULT episode began to the run's end.
     narrative_margin_min: float = 30.0
 
@@ -527,6 +533,11 @@ RULE_NOTES = {
         "pending",
         "ROSP-62 (proposed 2026-12-02): OFFLINE = entering FAULT for attribution (20261201 camera cryo shutdown, "
         "FRACAS-488); 0629-1202: 19 night OFFLINE entries (17 LSSTCam, 2 MTMount), 2 decide a run",
+    ),
+    "weather_state_as_evidence": (
+        "pending",
+        "ROSP-67 (decided 2026-12-29): the hand-set WEATHER state is not C evidence, measured weather and the "
+        "override rows decide; True is taxonomy v1.0 as first written (sensitivity table of rosp-11_ledger_review)",
     ),
     "fault_onset_tolerance_s": (
         "parameter",
@@ -2340,6 +2351,10 @@ def build_ledger(windows, intervals, runs, overrides, env, cam, wxm, seq, rules)
     st_W, st_F, st_D, st_I, st_O = (
         bit(k) for k in ("WEATHER", "FAULT", "DOWNTIME", "IDLE", "OPERATIONAL")
     )
+    # The recorded WEATHER state, and the state as category C evidence (ROSP-67: not used by default).
+    st_W_recorded = st_W
+    if not rules.weather_state_as_evidence:
+        st_W = np.zeros(n, dtype=bool)
     st_U = fresh & (status == 0)
     st_day_only = fresh & (status == STATUS_BITS["DAYTIME"])
 
@@ -2493,6 +2508,9 @@ def build_ledger(windows, intervals, runs, overrides, env, cam, wxm, seq, rules)
     detail[f & st_U] = "F1 UNKNOWN state"
     detail[f & ~fresh & ~on_override] = "no fresh state"
     detail[f & st_day_only] = "DAYTIME state at night"
+    detail[f & st_W_recorded & (detail == "")] = (
+        "WEATHER state, not used as evidence (no measured weather)"
+    )
     detail[f & (detail == "")] = "other"
 
     seg = pd.DataFrame(
@@ -2529,6 +2547,7 @@ def build_ledger(windows, intervals, runs, overrides, env, cam, wxm, seq, rules)
     # 7. Shadow evidence (kept for statistics, never added to the totals).
     seg["sh_weather_curated"] = ov_weather
     seg["sh_weather_measured"] = wx_bad | st_W | standby
+    seg["sh_weather_state"] = st_W_recorded
     seg["sh_fault"] = st_F
     seg["sh_downtime"] = st_D | ov_downtime
     seg["sh_unavailable_activity"] = activity & ~available
